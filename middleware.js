@@ -9,12 +9,25 @@ import { next, rewrite } from "@vercel/edge";
 
 export const config = {
   // Run on everything EXCEPT api routes, static assets, and files with an extension.
-  matcher: "/((?!api/|assets/|_next/|favicon|robots\\.txt|sitemap|.*\\.[a-zA-Z0-9]+$).*)",
+  matcher: ["/api/:path*", "/((?!api/|assets/|_next/|favicon|robots\\.txt|sitemap|.*\\.[a-zA-Z0-9]+$).*)"],
 };
 
 const BOT = /googlebot|bingbot|yandex|duckduckbot|baiduspider|facebookexternalhit|twitterbot|linkedinbot|slackbot|whatsapp|telegrambot|discordbot|applebot|petalbot|pinterest|semrushbot|ahrefsbot|embedly|redditbot|rogerbot|screaming|bytespider|google-inspectiontool|chrome-lighthouse/i;
 
 export default function middleware(req) {
+  // API calls: allow the iOS app, leave everything else untouched
+  if (new URL(req.url).pathname.startsWith("/api/")) {
+    if (req.headers.get("origin") !== "capacitor://localhost") return next();
+    const headers = {
+      "Access-Control-Allow-Origin": "capacitor://localhost",
+      "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "Access-Control-Allow-Headers": req.headers.get("access-control-request-headers") || "Content-Type, Authorization",
+      "Vary": "Origin",
+    };
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    return next({ headers });
+  }
+
   const ua = req.headers.get("user-agent") || "";
   if (!BOT.test(ua)) return next(); // real visitors → untouched app
 
