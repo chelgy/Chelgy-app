@@ -5,7 +5,8 @@
 // Free step (pennies); credits are charged at the render step.
 // Env: DEEPGRAM_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY
 
-export const maxDuration = 60;
+// An hour and a quarter of speech can take more than a minute to come back.
+export const maxDuration = 300;
 
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_ANON = (process.env.SUPABASE_ANON_KEY || "").trim();

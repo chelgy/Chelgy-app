@@ -38,7 +38,7 @@ const PER_CLIP_COST = 250;   // each clip past the first — must match CREDIT_C
 // the edit still runs. Rolling it into the render charge would mean one number
 // covering two purchases with two different failure modes.
 const MAX_CLIPS = 40;        // sanity bound; the real limit is upload time
-// 2700s = 45 minutes of FINISHED edit (not source). Was 900 — fifteen minutes — which
+// 3600s = an hour of FINISHED edit (not source). Was 900 — fifteen minutes — which
 // had become the binding limit on the whole tool: the planner now reads ~85 minutes of
 // transcript, so a 41-minute vlog was being transcribed and planned and only then told
 // it was too long.
@@ -50,16 +50,16 @@ const MAX_CLIPS = 40;        // sanity bound; the real limit is upload time
 // substituting silence, which is what makes raising this defensible at all. If long
 // edits start erroring on audio, the fix is downloading each clip once rather than
 // lowering this back.
-const MAX_OUT_SECONDS = 2700;
+const MAX_OUT_SECONDS = 3600;
 
 // RENDERING ON THE CUSTOMER'S OWN DEVICE (browser engine, public/render-engine/).
 // The styles the engine reproduces exactly. MUST match SUPPORTED_STYLES in the engine's
 // render.js — a style added there without being added here simply keeps using pods,
 // which is the safe way round. The price is the same wherever it renders.
 const LOCAL_STYLES = ["talkinghead", "vlog", "tutorial", "cinematic", "process", "showcase", "fashion"];
-// The finished file is held in memory until it uploads, so very long edits stay on the
-// pods for now. The app sends a lower number for phones.
-const LOCAL_MAX_SECONDS = 1200;
+// The most any device may do. Each device sends its own number and the lower one wins:
+// an hour on a computer that writes the file to disk, less on phones.
+const LOCAL_MAX_SECONDS = 3600;
 
 async function getUserId(token) {
   if (!token) return null;

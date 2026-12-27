@@ -17,11 +17,12 @@
 // The engine itself lives in public/render-engine/ (built from browser-engine/).
 //
 // TWO ENGINES, FOR NOW
-// Computers render with render-worker-2.js, which makes the video in short segments and
-// writes it to disk, so long edits don't run out of memory. Phones and tablets stay on
-// render-worker.js until the new one has been tested on them. Listening to and analysing
-// clips uses render-worker.js everywhere.
-// To put one computer back on the old engine: localStorage.chelgyEngine = "1".
+// render-worker-2.js makes the video in short segments and writes it to disk, so long edits
+// don't run out of memory. Computers use it, and so do phones and tablets in the browser.
+// render-worker.js is the first engine: still used inside the iPhone app (the new one hasn't
+// been tested there yet), on any device that can't write to disk, as the second try for a
+// short edit, and for listening to and analysing clips everywhere.
+// To choose by hand on one device: localStorage.chelgyEngine = "1" (first) or "2" (new).
 
 const ENGINE = "/render-engine/";
 const API = "/api/render-local";
@@ -32,7 +33,8 @@ let capsPromise = null;
 function useNewEngine(caps) {
   let pick = "";
   try { pick = String(localStorage.getItem("chelgyEngine") || ""); } catch {}
-  return !caps.mobile && pick !== "1";
+  if (pick === "1" || !caps.disk) return false;
+  return pick === "2" || !(typeof location !== "undefined" && location.protocol === "capacitor:");
 }
 
 // The new engine leaves the finished video in the browser's private file area.
@@ -91,10 +93,71 @@ async function checkCaps() {
     gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || "").slice(0, 60);
   } catch { return { ok: false, why: "no WebGL2" }; }
 
-  // The finished file sits in memory until it uploads. Phones get shorter edits.
+  // The new engine writes to disk and goes long. The first one holds the finished file in
+  // memory, so it doesn't.
   const mem = Number(navigator.deviceMemory) || 0;
   const small = iOS || /Android|Mobi/.test(ua) || (mem && mem < 4);
-  return { ok: true, maxSeconds: small ? 300 : 1200, video: "avc", audio: "aac", gpu, mobile: !!small, ua: ua.slice(0, 120) };
+  const disk = await diskSeconds();
+  const limit = useNewEngine({ disk: disk > 0 }) ? LONGEST : IN_MEMORY, size = small ? "phone" : "computer";
+  return { ok: true, maxSeconds: Math.max(IN_MEMORY[size], Math.min(limit[size], disk)), disk: disk > 0, video: "avc", audio: "aac", gpu, mobile: !!small, ua: ua.slice(0, 120) };
+}
+
+// The longest edit, in seconds: with the new engine (tested to these lengths in Safari on a
+// Mac and an iPhone), and with the first one.
+const LONGEST = { computer: 3600, phone: 900 }, IN_MEMORY = { computer: 1200, phone: 300 };
+// How many seconds of finished video there is room for in the browser's private file area,
+// or 0 if it has none. Asked before anything is charged.
+async function diskSeconds() {
+  try {
+    await navigator.storage.getDirectory();
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    return Math.max(0, Math.floor((quota - usage) / (1.2e6 * 1.25) / 60) * 60);   // 1080p with sound, and a margin
+  } catch { return 0; }
+}
+
+// ── Uploading a big finished video ──
+// Sent in 6 MB pieces (the size Supabase asks for), so a dropped connection costs one piece
+// rather than the whole upload. Uses the same one-time upload link as a small file. The
+// link lasts two hours; a slow upload that outlives it asks for a new one and carries on.
+const BIG_UPLOAD = 200 * 1024 * 1024, PIECE = 6 * 1024 * 1024;
+export async function uploadInPieces(blob, getLink, { sleep, onProgress = () => {}, isStopped = () => false }) {
+  const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+  const read = (link) => {
+    const u = new URL(link), [, root, bucket, key] = u.pathname.match(/^(.*\/storage\/v1)\/object\/upload\/sign\/([^/]+)\/(.+)$/) || [];
+    if (!key) throw new Error("unexpected upload link");
+    return { start: u.origin + root + "/upload/resumable/sign", bucket, key: decodeURIComponent(key), sig: u.searchParams.get("token") || "" };
+  };
+  let link = read(await getLink());
+  const head = () => ({ "Tus-Resumable": "1.0.0", "x-signature": link.sig });
+  const start = () => fetch(link.start, { method: "POST", headers: { ...head(), "x-upsert": "true", "Upload-Length": String(blob.size),
+    "Upload-Metadata": ["bucketName " + b64(link.bucket), "objectName " + b64(link.key), "contentType " + b64("video/mp4"), "cacheControl " + b64("3600")].join(",") } });
+  let made = null;
+  for (let i = 0; !made; i++) {
+    try { made = await start(); if (made.status >= 500 && i < 3) made = null; }
+    catch (e) { if (i >= 3 || isStopped()) throw e; }
+    if (!made) await sleep(2000 * (i + 1));
+  }
+  const where = made.headers.get("Location");
+  if (made.status !== 201 || !where) throw new Error("piece upload not available (" + made.status + ")");
+  const to = new URL(where, link.start).href;
+  let at = 0, misses = 0;
+  while (at < blob.size) {
+    if (isStopped()) throw new Error("stopped");
+    let status = 0;
+    try {
+      const r = await fetch(to, { method: "PATCH", headers: { ...head(), "Upload-Offset": String(at), "Content-Type": "application/offset+octet-stream" }, body: blob.slice(at, at + PIECE) });
+      status = r.status;
+      const now = Number(r.headers.get("Upload-Offset"));
+      if (r.ok && now > at) { at = now; misses = 0; onProgress(at / blob.size); continue; }
+    } catch { /* connection dropped: find out below how much arrived */ }
+    if (++misses > 12) throw new Error("upload kept stopping at " + Math.round((100 * at) / blob.size) + "% (" + status + ")");
+    await sleep(Math.min(30000, 1000 * 2 ** misses));
+    if (status === 400 || status === 401 || status === 403) try { link = read(await getLink()); } catch (e) { if (isStopped()) throw e; }
+    try {
+      const h = await fetch(to, { method: "HEAD", headers: head() }), got = h.headers.get("Upload-Offset");
+      if (h.ok && got !== null && Number(got) >= 0) at = Number(got);
+    } catch {}
+  }
 }
 
 async function call(token, body) {
@@ -199,7 +262,7 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
       worker.postMessage({
         plan: { edl, specs, fps: Number(edl.fps) || 30, size: edl.size || { w: 1080, h: 1920 } },
         files, assetBase: location.origin + "/", wasmUrl: location.origin + ENGINE + "jassub-worker.wasm", strict: true,
-        ...(newEngine ? { toDisk: true } : {}),
+        ...(newEngine ? { toDisk: true, ...(caps.mobile ? { segmentSeconds: 30 } : {}) } : {}),
       });
       // The new engine redoes just the part it was on if the browser takes its encoder away
       // in the background, and waits for the page to be back on screen before it does.
@@ -218,14 +281,14 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
     // Safari throwing the video encoder away while the page was in the background; a
     // fresh start on return almost always goes through. Anything the engine said it
     // doesn't support is not retried — it would only fail the same way.
-    // On a computer, a short edit gets its second try on the old engine, so anything the new
-    // one can't do there still finishes. Long edits stay on the new one: they are what the
+    // An edit the first engine can manage gets its second try there, so anything the new one
+    // can't do still finishes. Long edits stay on the new one: they are what the
     // old one can't do.
     let res = null;
     const newEngine = useNewEngine(caps);
     const seconds = specs.reduce((t, s) => t + (Number(s.spec && s.spec.frames) || 0), 0) / (Number(edl.fps) || 30);
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
-      try { res = await renderOnce(newEngine && (attempt === 0 || seconds > 600)); }
+      try { res = await renderOnce(newEngine && (attempt === 0 || seconds > (caps.mobile ? 300 : 600))); }
       catch (e) {
         const msg = String((e && e.message) || e);
         if (stopped || msg === "stopped" || attempt === 1 || /not supported/.test(msg)) throw e;
@@ -250,12 +313,21 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
     progress = 90; stage = "Uploading"; say("Uploading your video…");
     const blob = new Blob([video], { type: "video/mp4" });
     let uploaded = false;
+    const getLink = async () => {
+      const u = await call(token, { action: "upload_url", job });
+      if (u.status === 409 || u.status === 401) { stopped = true; throw new Error("stopped"); }
+      if (!u.ok || !u.body.url) throw new Error("no upload link");
+      return u.body.url;
+    };
+    if (blob.size > BIG_UPLOAD) {
+      try {
+        await uploadInPieces(blob, getLink, { sleep, isStopped: () => stopped, onProgress: (f) => { progress = Math.max(progress, Math.min(99, Math.round(90 + 9 * f))); } });
+        uploaded = true;
+      } catch (e) { console.warn("[local render] sending in pieces didn't work, trying in one go: " + ((e && e.message) || e)); }
+    }
     for (let attempt = 0; attempt < 3 && !uploaded && !stopped; attempt++) {
       try {
-        const u = await call(token, { action: "upload_url", job });
-        if (u.status === 409 || u.status === 401) { stopped = true; break; }
-        if (!u.ok || !u.body.url) throw new Error("no upload link");
-        const put = await fetch(u.body.url, { method: "PUT", headers: { "Content-Type": "video/mp4", "x-upsert": "true" }, body: blob });
+        const put = await fetch(await getLink(), { method: "PUT", headers: { "Content-Type": "video/mp4", "x-upsert": "true" }, body: blob });
         if (!put.ok) throw new Error("upload " + put.status);
         uploaded = true;
       } catch (e) {

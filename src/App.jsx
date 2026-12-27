@@ -849,7 +849,9 @@ async function pollVideo(taskId, onProgress) {
   // An assembly gets the long ceiling for the same reason a render does: fifty shots
   // encoded one at a time is minutes of work, and a browser that gives up early
   // declares failure over a job that finishes fine and is never seen.
-  const maxMs = (isFf || isCx) ? 90 * 60 * 1000 : 15 * 60 * 1000;
+  // An hour-long edit renders AND uploads several GB inside this window, on her own
+  // device. A render that has really died is caught by the server, not by this clock.
+  const maxMs = isFf ? 5 * 60 * 60 * 1000 : isCx ? 90 * 60 * 1000 : 15 * 60 * 1000;
   const startedAt = Date.now();
   for (let i = 0; Date.now() - startedAt < maxMs; i++) {
     // Poll briskly at first, then ease off so a long render isn't hammering the API.
@@ -6122,6 +6124,9 @@ function VideoStudio({ useCredits=()=>true, credits=0, onBalance=()=>{}, onToolU
         rotate: 0
       });
     }
+    // What THIS device can render, which is less on a phone than on a computer.
+    let maxEdit = MAX_EDIT_SECONDS;
+    try{ const dc = await localRenderCaps(); if(dc && dc.ok && Number(dc.maxSeconds) > 0) maxEdit = Math.min(maxEdit, Number(dc.maxSeconds)); }catch(_){ }
     setClips(prev => {
       // Don't add the same file twice if she picks the folder again.
       const seen = new Set(prev.map(c => c.name + ":" + c.size));
@@ -6132,9 +6137,9 @@ function VideoStudio({ useCredits=()=>true, credits=0, onBalance=()=>{}, onToolU
       // that ends in "too long". Only a warning, never a block: a 41-minute source
       // often cuts down to well under the limit.
       const srcTotal = next.reduce((t,c)=>t+(Number(c.dur)||0),0);
-      if(srcTotal > MAX_EDIT_SECONDS){
-        setNotice("Your footage is about "+Math.round(srcTotal/60)+" minutes. The longest finished edit we can render in one pass is "+
-                  Math.round(MAX_EDIT_SECONDS/60)+" minutes — a tight cut may well come in under that, but if it doesn't you'll be asked to split the footage. Nothing is charged either way.");
+      if(srcTotal > maxEdit){
+        setNotice("Your footage is about "+Math.round(srcTotal/60)+" minutes. The longest finished edit this device can make is "+
+                  Math.round(maxEdit/60)+" minutes — a tight cut may well come in under that, but if it doesn't you'll be asked to split the footage. Nothing is charged either way.");
       }
 
       // Match the output to the footage, using the FIRST clip that reported a real
@@ -6286,7 +6291,7 @@ function VideoStudio({ useCredits=()=>true, credits=0, onBalance=()=>{}, onToolU
     if(clipsBusy){ setErr("Still reading your files — give it a second."); return; }
     const noDur = clips.filter(c=>!(Number(c.dur)>0));
     if(noDur.length){ setErr("Couldn't read the length of " + noDur.length + " file" + (noDur.length>1?"s":"") + ". Remove " + (noDur.length>1?"them":"it") + " and try again — the edit needs real durations to line the clips up."); return; }
-    if(totalDur > 3600){ setErr("That's " + Math.round(totalDur/60) + " minutes of footage. The limit is 60 minutes across all clips for now — remove a few and try again."); return; }
+    if(totalDur > MAX_RAW_SECONDS){ setErr("That's " + Math.round(totalDur/60) + " minutes of footage. The limit is " + Math.round(MAX_RAW_SECONDS/60) + " minutes across all clips for now — remove a few and try again."); return; }
     if(Number(credits) < COST){ setErr("This edit costs "+COST.toLocaleString()+" credits. You have "+Number(credits).toLocaleString()+"."); onBuyCredits(); return; }
     // Device-only rendering: say so NOW, before an upload she'd wait through for nothing.
     if(!podsOn){
@@ -14625,7 +14630,11 @@ const ADMIN_PASSWORD = "chelochelo1";
 // Mirrors MAX_OUT_SECONDS in api/studio-ffmpeg.js. Kept here only to warn EARLY, before
 // a long upload — the server is still the one that enforces it. If you change one,
 // change the other.
-const MAX_EDIT_SECONDS = 2700;
+const MAX_EDIT_SECONDS = 3600;
+// Raw footage across all clips. Set by the planner, not the renderer: it reads 12,000 words
+// (WORD_LIMIT in api/studio-plan.js), about 75 minutes of quick talking, and anything past
+// that would be missing from the edit.
+const MAX_RAW_SECONDS = 4500;
 
 const CREDIT_COSTS = {
   songBeat: 400,   // Song Studio — must match BEAT_COST in api/song-beat.js.

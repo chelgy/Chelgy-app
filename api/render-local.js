@@ -243,6 +243,9 @@ export default async function handler(req, res) {
       // now, rather than after the 45-second wait.
       if (enabled === false) { await rescueStalled(null).catch(() => {}); return res.status(200).json({ job: null, name: device.name }); }
       const job = await rpc("claim_local_render_job", { p_device: device.id, p_lease_seconds: leaseFor(device) });
+      // Captions are already drawn into each chunk's plan, so a browser never reads the word
+      // list. Left out: on an hour-long edit it takes this reply towards Vercel's 4.5 MB cap.
+      if (device.kind === "browser" && job && job.edl) delete job.edl.words;
       return res.status(200).json({ job: job || null, name: device.name, lease: leaseFor(device) });
     }
 
