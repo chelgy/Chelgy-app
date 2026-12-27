@@ -59,7 +59,7 @@ const MAX_OUT_SECONDS = 2700;
 const LOCAL_STYLES = ["talkinghead", "vlog", "tutorial", "cinematic", "process", "showcase", "fashion"];
 // The finished file is held in memory until it uploads, so very long edits stay on the
 // pods for now. The app sends a lower number for phones.
-const LOCAL_MAX_SECONDS = 1200;
+const LOCAL_MAX_SECONDS = 2700;
 
 async function getUserId(token) {
   if (!token) return null;
