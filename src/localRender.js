@@ -15,12 +15,30 @@
 // and is refunded in full; with them on, the pods render it from scratch instead.
 //
 // The engine itself lives in public/render-engine/ (built from browser-engine/).
+//
+// TWO ENGINES, FOR NOW
+// Computers render with render-worker-2.js, which makes the video in short segments and
+// writes it to disk, so long edits don't run out of memory. Phones and tablets stay on
+// render-worker.js until the new one has been tested on them. Listening to and analysing
+// clips uses render-worker.js everywhere.
+// To put one computer back on the old engine: localStorage.chelgyEngine = "1".
 
 const ENGINE = "/render-engine/";
 const API = "/api/render-local";
 const CHECK_IN_MS = 20000;            // lease is 120s on the server; this leaves room for throttled tabs
 
 let capsPromise = null;
+
+function useNewEngine(caps) {
+  let pick = "";
+  try { pick = String(localStorage.getItem("chelgyEngine") || ""); } catch {}
+  return !caps.mobile && pick !== "1";
+}
+
+// The new engine leaves the finished video in the browser's private file area.
+async function savedFolder(saved) { return (await navigator.storage.getDirectory()).getDirectoryHandle(saved.dir); }
+async function openSaved(saved) { return (await (await savedFolder(saved)).getFileHandle(saved.name)).getFile(); }
+async function removeSaved(saved) { try { await (await savedFolder(saved)).removeEntry(saved.name); } catch {} }
 
 // ONE RENDER AT A TIME ON THIS DEVICE. An edit with viral clips is several jobs (the main
 // edit, then each clip). Every job is claimed and kept alive at once, so none of them is
@@ -108,7 +126,7 @@ async function keepScreenOn() {
 export async function runLocalRender({ token, job, files = {}, wait, onStage } = {}) {
   const sleep = wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const say = (s) => { try { onStage && onStage(s); } catch {} };
-  let worker = null, stopped = false, ended = false, heartbeat = false, progress = 0, stage = "Rendering on your device", release = () => {};
+  let worker = null, stopped = false, ended = false, heartbeat = false, progress = 0, stage = "Rendering on your device", release = () => {}, saved = null;
 
   const handBack = async (why) => {
     console.warn("[local render] giving up on this device: " + why);
@@ -162,8 +180,10 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
     if (stopped) { heartbeat = false; return "stopped"; }
 
     say("Rendering on your device — keep Chelgy open until it's done.");
-    const renderOnce = () => new Promise((resolve, reject) => {
-      worker = new Worker(ENGINE + "render-worker.js", { type: "module", name: "chelgy-render" });
+    const renderOnce = (newEngine) => {
+      let onShow = null;
+      return new Promise((resolve, reject) => {
+      worker = new Worker(ENGINE + (newEngine ? "render-worker-2.js" : "render-worker.js"), { type: "module", name: "chelgy-render" });
       worker.onerror = (e) => reject(new Error("engine failed to load: " + ((e && e.message) || "")));
       worker.onmessage = (ev) => {
         const m = ev.data || {};
@@ -179,15 +199,33 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
       worker.postMessage({
         plan: { edl, specs, fps: Number(edl.fps) || 30, size: edl.size || { w: 1080, h: 1920 } },
         files, assetBase: location.origin + "/", wasmUrl: location.origin + ENGINE + "jassub-worker.wasm", strict: true,
+        ...(newEngine ? { toDisk: true } : {}),
       });
-    }).finally(() => { try { worker && worker.terminate(); } catch {} });
+      // The new engine redoes just the part it was on if the browser takes its encoder away
+      // in the background, and waits for the page to be back on screen before it does.
+      if (newEngine) {
+        const w = worker;
+        onShow = () => { try { w.postMessage({ visible: document.visibilityState !== "hidden" }); } catch {} };
+        document.addEventListener("visibilitychange", onShow);
+        onShow();
+      }
+      }).finally(() => {
+        if (onShow) document.removeEventListener("visibilitychange", onShow);
+        try { worker && worker.terminate(); } catch {}
+      });
+    };
     // ONE MORE TRY ON THE DEVICE before giving up. The usual cause of an engine error is
     // Safari throwing the video encoder away while the page was in the background; a
     // fresh start on return almost always goes through. Anything the engine said it
     // doesn't support is not retried — it would only fail the same way.
+    // On a computer, a short edit gets its second try on the old engine, so anything the new
+    // one can't do there still finishes. Long edits stay on the new one: they are what the
+    // old one can't do.
     let res = null;
+    const newEngine = useNewEngine(caps);
+    const seconds = specs.reduce((t, s) => t + (Number(s.spec && s.spec.frames) || 0), 0) / (Number(edl.fps) || 30);
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
-      try { res = await renderOnce(); }
+      try { res = await renderOnce(newEngine && (attempt === 0 || seconds > 600)); }
       catch (e) {
         const msg = String((e && e.message) || e);
         if (stopped || msg === "stopped" || attempt === 1 || /not supported/.test(msg)) throw e;
@@ -196,6 +234,7 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
         while (document.visibilityState === "hidden" && !stopped) await sleep(1000);   // wait until she's back
       }
     }
+    saved = res.savedFile || null;
     if (stopped) { heartbeat = false; return "stopped"; }
 
     // Trust the file, not the message.
@@ -205,10 +244,11 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
     if (res.videoCodec !== "avc" || res.audioCodec !== "aac") { heartbeat = false; return await handBack("codecs " + res.videoCodec + "/" + res.audioCodec); }
     if (missing > 0) { heartbeat = false; return await handBack(missing + " missing frames"); }
     if (expected && Math.abs((res.frames || 0) - expected) > 2) { heartbeat = false; return await handBack("frame count " + res.frames + " of " + expected); }
-    if (!res.bytes || res.bytes.byteLength < 10000) { heartbeat = false; return await handBack("empty file"); }
+    const video = saved ? await openSaved(saved) : res.bytes;
+    if (!video || (saved ? video.size : video.byteLength) < 10000) { heartbeat = false; return await handBack("empty file"); }
 
     progress = 90; stage = "Uploading"; say("Uploading your video…");
-    const blob = new Blob([res.bytes], { type: "video/mp4" });
+    const blob = new Blob([video], { type: "video/mp4" });
     let uploaded = false;
     for (let attempt = 0; attempt < 3 && !uploaded && !stopped; attempt++) {
       try {
@@ -238,6 +278,7 @@ export async function runLocalRender({ token, job, files = {}, wait, onStage } =
   } finally {
     ended = true; heartbeat = false;
     release();
+    if (saved) await removeSaved(saved);
   }
 }
 

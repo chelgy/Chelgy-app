@@ -1,0 +1,1 @@
+{"name":"chelgy-browser-engine","private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"jassub":"2.5.18","mediabunny":"1.61.3"},"devDependencies":{"esbuild":"0.25.12"}}
