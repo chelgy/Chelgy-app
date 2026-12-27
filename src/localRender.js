@@ -76,7 +76,7 @@ async function checkCaps() {
   // The finished file sits in memory until it uploads. Phones get shorter edits.
   const mem = Number(navigator.deviceMemory) || 0;
   const small = iOS || /Android|Mobi/.test(ua) || (mem && mem < 4);
-  return { ok: true, maxSeconds: small ? 300 : 2700, video: "avc", audio: "aac", gpu, mobile: !!small, ua: ua.slice(0, 120) };
+  return { ok: true, maxSeconds: small ? 300 : 1200, video: "avc", audio: "aac", gpu, mobile: !!small, ua: ua.slice(0, 120) };
 }
 
 async function call(token, body) {
