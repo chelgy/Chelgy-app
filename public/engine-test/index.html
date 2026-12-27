@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Chelgy engine test</title>
+<style>
+:root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 18%,transparent)}
+body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 20px}
+h1{font-size:26px;margin:0 0 4px}p{margin:0 0 20px;opacity:.75}
+fieldset{min-width:0;border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 16px}legend{font-weight:600;padding:0 6px}
+label{display:block;margin:8px 0}select,input[type=file]{font:inherit;max-width:100%}
+button{font:inherit;font-weight:600;padding:12px 22px;border:0;border-radius:10px;background:#2563eb;color:#fff}button:disabled{opacity:.45}
+progress{width:100%;height:14px;margin:16px 0 4px}pre{white-space:pre-wrap;word-break:break-word;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:13px}
+#copy{background:transparent;color:inherit;border:1px solid var(--line);margin-top:14px}select,button{min-height:44px}video{max-width:100%;max-height:420px;border-radius:12px;margin-top:12px}
+</style></head><body>
+<h1>Chelgy engine test</h1><p>Everything happens on this device. Nothing is uploaded, and no credits are used.</p>
+<fieldset><legend>1. Footage</legend><label>Video clips (one or more) <input id="clips" type="file" accept="video/*" multiple></label>
+<label>Music (optional) <input id="music" type="file" accept="audio/*"></label></fieldset>
+<fieldset><legend>2. Test</legend>
+<label>Length <select id="mins"><option value="1">1 minute</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select> (short clips repeat to fill it)</label>
+<label>Shape <select id="shape"><option value="1080x1920">Tall 1080 × 1920</option><option value="1920x1080">Wide 1920 × 1080</option></select></label>
+<label>Look <select id="look"><option value="wolf">Golden Hour</option><option value="kodak6">Sunlit Film</option><option value="screen2">High Key (boldest)</option><option value="screen3">Editorial</option><option value="none">No look</option></select></label>
+<label>Music <select id="level"><option value="-8">Easy to hear under the voice</option><option value="-20">Chelgy's current level (very quiet)</option><option value="only">Music only, no voice</option></select></label></fieldset>
+<button id="go">Start test</button>
+<progress id="bar" max="100" value="0" hidden></progress><div id="say" role="status"></div><button id="copy" hidden>Copy details</button><pre id="out" hidden></pre><div id="view"></div>
+<script type="module">
+import { planChunks } from "./planner.js";
+const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const KEY = "chelgyEngineTest", keep = (v) => { try { v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY); } catch {} };
+const $ = (id) => document.getElementById(id), here = location.origin + "/";
+const lengthOf = (file) => new Promise((ok, no) => { const v = document.createElement("video"); v.preload = "metadata"; v.onloadedmetadata = () => { ok(v.duration); URL.revokeObjectURL(v.src); }; v.onerror = () => no(new Error("Couldn't read " + file.name)); v.src = URL.createObjectURL(file); });
+if (!isSecureContext || typeof VideoEncoder === "undefined" || typeof OffscreenCanvas === "undefined") { $("say").textContent = "This browser can't run the engine here. Open it in Safari."; $("go").disabled = true; }
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("out").textContent); $("copy").textContent = "Copied"; } catch { $("copy").textContent = "Select the text below"; } setTimeout(() => ($("copy").textContent = "Copy details"), 2500); };
+// If the browser ran out of memory it reloads the page without a word. Say how far it got.
+try { const lost = JSON.parse(localStorage.getItem(KEY) || "null"); if (lost) { $("say").textContent = "The last test was cut off before it finished. Send me the details below."; $("out").textContent = JSON.stringify({ result: "PAGE RELOADED OR CLOSED", ...lost }, null, 1); $("out").hidden = $("copy").hidden = false; keep(null); } } catch {}
+const clock = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+$("go").onclick = async () => {
+  const clips = [...$("clips").files], music = $("music").files[0], [w, h] = $("shape").value.split("x").map(Number), total = $("mins").value * 60, engine = "/render-engine/render-worker-2.js", look = $("look").value, level = $("level").value;
+  if (!clips.length) { $("say").textContent = "Choose at least one video clip first."; return; }
+  if (level === "only" && !music) { $("say").textContent = "Choose a song first, or change the Music setting."; return; }
+  $("go").disabled = true; $("bar").hidden = false; $("bar").value = 0; $("out").hidden = true; $("view").textContent = ""; $("say").textContent = "Getting ready…";
+  let lock = null, worker = null, saved = 0; const began = performance.now(), onVis = () => worker && engine.includes("2") && worker.postMessage({ visible: !document.hidden });
+  const report = { device: phone ? "phone" : "computer", minutes: total / 60, size: w + "x" + h, song: music ? music.name : "NO SONG CHOSEN", level, look, clips: clips.map((c) => Math.round(c.size / 1048576) + " MB") };
+  try {
+    // Last test's file, so tests don't pile up on the disk.
+    try { await (await navigator.storage.getDirectory()).removeEntry("chelgy-renders", { recursive: true }); } catch {}
+    try { lock = await navigator.wakeLock.request("screen"); } catch {}
+    const files = {}, sources = clips.map((c, i) => { const u = here + "clip-" + i; files[u] = c; return u; }), lengths = await Promise.all(clips.map(lengthOf));
+    if (Math.max(...lengths) < 1) throw new Error("Those clips are too short. Use at least one that's a second or longer.");
+    let song = null; if (music) { song = here + "music"; files[song] = music; }
+    // 12-second cuts, moving through each clip and starting over when it runs out.
+    const segments = [], words = [], heads = clips.map(() => 0);
+    for (let at = 0, i = 0; at < total - 0.01; i++) {
+      const c = i % clips.length; if (lengths[c] < 1) continue;
+      if (heads[c] > lengths[c] - 1) heads[c] = 0;
+      const d = Math.min(12, total - at, lengths[c] - heads[c] - 0.1); segments.push({ clip: c, s: heads[c], e: heads[c] + d }); heads[c] += d; at += d;
+    }
+    lengths.forEach((l, clip) => { for (let s = 0, n = 1; s < Math.min(l, total); s += 0.6, n++) words.push({ clip, w: "word " + n, s, e: s + 0.5 }); });
+    const edl = { style: level === "only" ? "musicvideo" : "talkinghead", fps: 30, size: { w, h }, sources, segments, words, title: "Engine test", music: song, musicDb: Number(level) || -20, grade: { footage: look === "none" ? "none" : "standard", look } };
+    const specs = planChunks(edl).specs;
+    const r = await new Promise((ok, no) => {
+      worker = new Worker(engine, { type: "module", name: "chelgy-test" }); document.addEventListener("visibilitychange", onVis);
+      worker.onerror = (e) => no(new Error("engine failed to load: " + (e.message || "")));
+      worker.onmessage = ({ data: m }) => {
+        if (m.type === "progress" && m.stage === "video") { const p = m.done / m.total, s = (performance.now() - began) / 1000; report.gotTo = clock(m.done / 30); report.elapsed = clock(s); if (performance.now() - saved > 3000) { saved = performance.now(); keep(report); } $("bar").value = p * 100; $("say").textContent = `${report.gotTo} of ${clock(m.total / 30)} made, ${clock(s)} elapsed` + (p > 0.03 ? `, about ${clock(s / p - s)} left` : ""); }
+        else if (m.type === "progress") { $("say").textContent = "Finishing the file…"; report.gotTo = "end"; keep(report); }
+        else if (m.type === "done") ok(m); else if (m.type === "error") no(new Error(m.error));
+      };
+      worker.postMessage({ plan: { edl, specs, fps: 30, size: { w, h } }, files, assetBase: here, wasmUrl: here + "render-engine/jassub-worker.wasm", strict: true, toDisk: true, ...(phone ? { segmentSeconds: 30 } : {}) });
+    });
+    let file; if (r.savedFile) { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(r.savedFile.dir); file = await (await dir.getFileHandle(r.savedFile.name)).getFile(); } else file = new Blob([r.bytes], { type: "video/mp4" });
+    const c = r.stats.chunks || [];
+    Object.assign(report, { result: "FINISHED", took: clock((performance.now() - began) / 1000), fileMB: Math.round(file.size / 1048576), codecs: r.videoCodec + "/" + r.audioCodec, frames: r.frames, expected: specs.reduce((t, s) => t + s.spec.frames, 0), missing: c.reduce((t, x) => t + (x.nulls || 0), 0), stalls: c.reduce((t, x) => t + (x.stalls || 0), 0), segments: r.stats.segments, retries: r.stats.retries, musicInVideo: r.stats.music, lookApplied: specs[0].spec.look, wroteTo: r.stats.wroteTo || "memory", path: r.stats.framePath, bench: r.stats.pipelineBench });
+    $("bar").value = 100; $("say").textContent = "Finished. Skip around the video, especially near the end, and check the sound.";
+    const v = document.createElement("video"); v.controls = true; v.src = URL.createObjectURL(new Blob([file], { type: "video/mp4" })); $("view").append(v);
+  } catch (e) { Object.assign(report, { result: "FAILED", after: clock((performance.now() - began) / 1000), error: String((e && e.message) || e).slice(0, 900) }); $("say").textContent = "It failed. Send me the details below."; }
+  finally { document.removeEventListener("visibilitychange", onVis); if (worker) worker.terminate(); if (lock) lock.release().catch(() => {}); keep(null); $("go").disabled = false; $("copy").hidden = false; $("out").hidden = false; $("out").textContent = JSON.stringify(report, null, 1); }
+};
+</script></body></html>
