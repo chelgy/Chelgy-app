@@ -2430,6 +2430,24 @@ function Onboarding({ onTrial, onSubscribe, onLogin, heroImg }) {
   );
 }
 
+// Apple requires these beside every subscribe button in the iPhone app: what it is, how long,
+// what it costs, that it renews, and working links to the terms and the privacy policy.
+const APPLE_EULA_URL = "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/";
+function AppleSubscriptionTerms({ light }) {
+  if (!IS_NATIVE) return null;
+  const c = light ? "rgba(255,255,255,0.6)" : B.mid;
+  const link = {color:c,textDecoration:"underline",display:"inline-block",padding:"8px 6px"};
+  return (
+    <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:c,textAlign:"center",lineHeight:1.6,marginTop:10}}>
+      Chelgy Membership Monthly is $100 per month. It renews automatically every month until you cancel. Payment is charged to your Apple Account. Cancel at least 24 hours before the renewal date in your Apple Account settings.
+      <div>
+        <a href={APPLE_EULA_URL} target="_blank" rel="noopener noreferrer" style={link}>Terms of Use (EULA)</a>
+        <a href="https://chelgy.app/privacy" target="_blank" rel="noopener noreferrer" style={link}>Privacy Policy</a>
+      </div>
+    </div>
+  );
+}
+
 // ─── PAYWALL ──────────────────────────────────────────────────────────────────
 function Paywall({ onClose, onSubscribe, onRestore }) {
   return (
@@ -2449,6 +2467,7 @@ function Paywall({ onClose, onSubscribe, onRestore }) {
         <button onClick={onSubscribe} style={{width:"100%",background:B.inkBlock,color:"#fff",border:"none",padding:"14px",fontSize:12,letterSpacing:"0.18em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",marginBottom:10}}>SUBSCRIBE — $100/MONTH</button>
         <button onClick={onClose} style={{width:"100%",background:"none",border:"none",padding:"11px",fontSize:12,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",color:B.mid,cursor:"pointer"}}>MAYBE LATER</button>
         {IS_NATIVE&&onRestore&&<button onClick={onRestore} style={{width:"100%",background:"none",border:"none",padding:"4px 11px 0",fontSize:10,letterSpacing:"0.08em",fontFamily:"Jost,Helvetica,Arial,sans-serif",color:B.mid,cursor:"pointer",textDecoration:"underline"}}>Restore purchases</button>}
+        <AppleSubscriptionTerms />
       </div>
     </div>
   );
@@ -26668,7 +26687,8 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
             <div style={{width:24,height:1,background:"rgba(255,255,255,0.4)",marginBottom:18}} />
             <h1 style={{fontSize:26,fontWeight:400,margin:"0 0 6px",color:"#fff"}}>Choose your plan</h1>
             <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.5)",fontSize:15,margin:"0 0 20px",letterSpacing:"0.01em"}}>Start free or go all-in from day one.</p>
-            {DiscountInput()}
+            {/* Codes and Stripe belong to the website; the iPhone app sells through Apple only. */}
+            {!IS_NATIVE&&DiscountInput()}
 
             {/* Free trial option */}
             <div onClick={()=>{track("trial_started");setIsTrial(true);setPage("app");}} style={{border:"1px solid rgba(255,255,255,0.15)",padding:"20px",marginBottom:10,cursor:"pointer",position:"relative"}}>
@@ -26695,9 +26715,11 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
             {stripeError&&<div style={{background:"rgba(255,0,0,0.1)",border:"1px solid rgba(255,0,0,0.3)",padding:"10px 14px",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#ff6b6b",marginBottom:12}}>{stripeError}</div>}
 
             <button onClick={handleStripeCheckout} disabled={processing} style={{width:"100%",background:B.white,color:"#000",border:"none",padding:"14px",fontSize:12,letterSpacing:"0.16em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",marginBottom:10}}>
-              {processing?"REDIRECTING...":appliedDiscount?"START FOR "+(appliedDiscount.price===0?"FREE":"$"+appliedDiscount.price)+" — FIRST MONTH":"SUBSCRIBE — $100/MONTH"}
+              {processing?(IS_NATIVE?"ONE MOMENT...":"REDIRECTING..."):appliedDiscount?"START FOR "+(appliedDiscount.price===0?"FREE":"$"+appliedDiscount.price)+" — FIRST MONTH":"SUBSCRIBE — $100/MONTH"}
             </button>
-            <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:"rgba(255,255,255,0.25)",textAlign:"center",marginTop:8,letterSpacing:"0.04em"}}>Secured by Stripe · Cancel anytime</p>
+            {!IS_NATIVE&&<p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:"rgba(255,255,255,0.25)",textAlign:"center",marginTop:8,letterSpacing:"0.04em"}}>Secured by Stripe · Cancel anytime</p>}
+            {IS_NATIVE&&<button onClick={restoreApple} style={{width:"100%",background:"none",border:"none",padding:"8px",fontSize:12,fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.6)",cursor:"pointer",textDecoration:"underline"}}>Restore purchases</button>}
+            <AppleSubscriptionTerms light />
           </div>
         )}
       </div>
