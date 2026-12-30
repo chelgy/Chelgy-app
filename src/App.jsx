@@ -4056,9 +4056,11 @@ const CG_LOOKS = [
   ]},
   { group:"Houses & interiors", items:[
     { id:"palmsprings",   label:"Palm Springs" },
+    { id:"timberdeck",    label:"Timber Deck" },
     { id:"woodroom",      label:"Wood Room" },
     { id:"darkstudio",    label:"Dark Studio" },
     { id:"mirrormaze",    label:"Mirror Maze" },
+    { id:"gildedbath",    label:"Gilded Bath" },
   ]},
   { group:"Street", items:[
     { id:"street",        label:"Street Blur" },
@@ -4073,6 +4075,155 @@ const CG_LOOKS = [
    HIGH FASHION — pick an editorial look, get dropped into it.
    Runs on /api/fakeit-restage with mode:"editorial".
    ═══════════════════════════════════════════════════════════════════════════ */
+// Grouped, names-only — same pattern as the High Fashion looks.
+const CG_BEAUTY = [
+  { group:"Water", items:[
+    { id:"b_oceanface",  label:"Ocean Surface" },
+    { id:"b_splash",     label:"Through Water" },
+    { id:"b_lakeboat",   label:"Dark Lake" },
+  ]},
+  { group:"Sun & sand", items:[
+    { id:"b_goldensand", label:"Gilded Sand" },
+    { id:"b_whitebeach", label:"White Haze Beach" },
+    { id:"b_bluedusk",   label:"Blue Dusk" },
+    { id:"b_sunvisor",   label:"White Wall Sun" },
+  ]},
+  { group:"Hard light", items:[
+    { id:"b_shadowplay", label:"Shadow Play" },
+    { id:"b_citypower",  label:"City Power" },
+  ]},
+  { group:"Machines", items:[
+    { id:"b_rivadeck",   label:"Riva Deck" },
+    { id:"b_backseat",   label:"Back Seat" },
+    { id:"b_carwindow",  label:"Vintage Interior" },
+    { id:"b_cockpit",    label:"Cockpit" },
+    { id:"b_helipad",    label:"Helipad" },
+    { id:"b_creamcabin", label:"Cream Cabin" },
+  ]},
+  { group:"Studio", items:[
+    { id:"b_bronze",     label:"Bronze Sculpt" },
+  ]},
+];
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BEAUTY — close-up body-and-face looks. Same twin engine and same
+   mode:"editorial" path as High Fashion; only the preset list differs.
+   The framing (close-up vs half vs full body) is baked into each look.
+   ═══════════════════════════════════════════════════════════════════════════ */
+function Beauty({ credits=0, onBalance=()=>{}, onToolUse=()=>{}, onBuyCredits=()=>{} }){
+  const [photo,setPhoto]     = useState(null);
+  const [look,setLook]       = useState("b_goldensand");
+  const [extra,setExtra]     = useState("");
+  const [aspect,setAspect]   = useState("4:5");
+  const [quality,setQuality] = useState("standard");
+  const [consent,setConsent] = useState(false);
+  const [busy,setBusy]       = useState(false);
+  const [err,setErr]         = useState("");
+  const [image,setImage]     = useState(null);
+  const [gallery,setGallery] = useState([]);
+
+  const COST = quality==="high" ? CREDIT_COSTS.restageHigh : CREDIT_COSTS.restageStd;
+
+  async function pick(e){
+    const f = (e.target.files||[])[0];
+    e.target.value = "";
+    if(!f) return;
+    setErr(""); setBusy(true);
+    try{ setPhoto(await cgShrinkPhoto(f)); }
+    catch{ setErr("That photo couldn't be read. Try a JPG or PNG."); }
+    setBusy(false);
+  }
+
+  async function generate(){
+    setErr(""); setImage(null);
+    if(!consent){ setErr("Please confirm this is a photo of you."); return; }
+    if(!photo){ setErr("Upload a clear photo of yourself."); return; }
+    if(Number(credits) < COST){ setErr("This costs "+COST.toLocaleString()+" credits. You have "+Number(credits).toLocaleString()+"."); onBuyCredits(); return; }
+    setBusy(true);
+    try{
+      const tok = await freshToken();
+      const r = await fetch("/api/fakeit-restage", {
+        method:"POST",
+        headers:{ "Content-Type":"application/json", Authorization:"Bearer "+tok },
+        body: JSON.stringify({
+          mode:"editorial", preset:look, consent:true,
+          scene: extra.trim(), aspectRatio:aspect, quality,
+          photos:[{ mimeType:photo.mimeType, data:photo.data }],
+        }),
+      });
+      const d = await cgReadJson(r);
+      setImage(d.image);
+      setGallery(g=>[d.image,...g].slice(0,24));
+      if(typeof d.balance==="number") onBalance(d.balance);
+      track("tool_used",{tool:"beauty",look,quality}); onToolUse("beauty", COST);
+    }catch(e){ setErr((e&&e.message)||"Something went wrong."); }
+    setBusy(false);
+  }
+
+  return (
+    <div style={{maxWidth:760,margin:"0 auto"}}>
+      <h3 style={{fontFamily:"serif",fontSize:24,margin:"0 0 6px"}}>Beauty</h3>
+      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.mid,lineHeight:1.6,margin:"0 0 18px"}}>
+        Close on you — skin, light and one gorgeous setting. From tight beauty portraits to full-body statements, each look carries its own framing, lighting and color.
+      </p>
+
+      <input type="file" accept="image/*" onChange={pick} style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,marginBottom:10,display:"block"}} />
+      {photo && (
+        <div style={{marginBottom:16,position:"relative",display:"inline-block"}}>
+          <img src={photo.preview} alt="" style={{width:90,height:114,objectFit:"cover",border:"1px solid "+B.stone}} />
+          <button onClick={()=>setPhoto(null)} style={{position:"absolute",top:-7,right:-7,width:20,height:20,borderRadius:"50%",border:"none",background:B.inkBlock,color:"#fff",fontSize:12,lineHeight:1,cursor:"pointer"}}>×</button>
+        </div>
+      )}
+
+      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"16px 0 8px"}}>Pick a look</p>
+      <CgLookPicker groups={CG_BEAUTY} value={look} onChange={setLook} />
+      <div style={{height:6}} />
+
+      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 6px"}}>Anything to add? (optional)</p>
+      <input value={extra} onChange={e=>setExtra(e.target.value)} placeholder="hair slicked back, gold hoops"
+        style={{width:"100%",padding:11,border:"1px solid "+B.stone,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,marginBottom:6,boxSizing:"border-box"}} />
+      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid,margin:"0 0 18px"}}>The framing, light and color come from the look. Your face, outfit and body come from your photo.</p>
+
+      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 6px"}}>Shape</p>
+      <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+        {[["4:5","Portrait"],["1:1","Square"],["9:16","Story"],["16:9","Wide"]].map(([v,l])=>(
+          <button key={v} onClick={()=>setAspect(v)} style={{padding:"9px 18px",border:"1px solid "+(aspect===v?B.charcoal:B.stone),background:aspect===v?B.inkBlock:B.white,color:aspect===v?B.inkText:B.charcoal,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,cursor:"pointer"}}>{l}</button>
+        ))}
+      </div>
+
+      <label style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:18,cursor:"pointer"}}>
+        <input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} style={{marginTop:3}} />
+        <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.charcoal,lineHeight:1.6}}>
+          This is a photo of <strong>me</strong>, I'm over 18, and I consent to AI-generated images of my likeness. I won't upload photos of anyone else.
+        </span>
+      </label>
+
+      {err && <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#B00",marginBottom:12}}>{err}</p>}
+
+      <Btn dark full disabled={busy} onClick={generate}>
+        {busy ? "SHOOTING…" : "SHOOT IT · "+COST.toLocaleString()+" CREDITS"}
+      </Btn>
+      {busy && <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid,marginTop:10,textAlign:"center"}}>Usually 10 to 25 seconds.</p>}
+
+      {image && (
+        <div style={{marginTop:26,textAlign:"center"}}>
+          <img src={image} alt="" style={{maxWidth:"100%",border:"1px solid "+B.stone}} />
+          <button onClick={()=>downloadPic(image,"chelgy-beauty.jpg")} style={{display:"inline-block",marginTop:10,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,letterSpacing:"0.1em",fontWeight:700,color:B.charcoal,background:"none",border:"none",padding:0,cursor:"pointer"}}>DOWNLOAD ↓</button>
+        </div>
+      )}
+      {gallery.length>1 && (
+        <div style={{marginTop:26}}>
+          <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 8px"}}>This session</p>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {gallery.map((g,i)=>(<img key={i} src={g} alt="" onClick={()=>setImage(g)} style={{width:76,height:96,objectFit:"cover",border:"1px solid "+B.stone,cursor:"pointer"}} />))}
+          </div>
+          <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid,margin:"8px 0 0"}}>Download anything you want to keep — this clears when you refresh.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HighFashion({ credits=0, onBalance=()=>{}, onToolUse=()=>{}, onBuyCredits=()=>{} }){
   const [photo,setPhoto]     = useState(null);
   const [look,setLook]       = useState("capri");
@@ -4929,15 +5080,34 @@ const CG_ALL_LOOKS = [
     { id:"sandstone", label:"Sandstone" }, { id:"whitesandstone", label:"White Sandstone" },
   ]},
   { group:"Houses & interiors", items:[
-    { id:"palmsprings", label:"Palm Springs" },
+    { id:"palmsprings", label:"Palm Springs" }, { id:"timberdeck", label:"Timber Deck" },
     { id:"woodroom", label:"Wood Room" }, { id:"darkstudio", label:"Dark Studio" },
-    { id:"mirrormaze", label:"Mirror Maze" },
+    { id:"mirrormaze", label:"Mirror Maze" }, { id:"gildedbath", label:"Gilded Bath" },
   ]},
   { group:"Street", items:[
     { id:"street", label:"Street Blur" }, { id:"marblestreet", label:"Marble Street" },
   ]},
   { group:"City & machines", items:[
     { id:"privatejet", label:"Private Jet" },
+  ]},
+  { group:"Beauty · water", items:[
+    { id:"b_oceanface", label:"Ocean Surface" }, { id:"b_splash", label:"Through Water" },
+    { id:"b_lakeboat", label:"Dark Lake" },
+  ]},
+  { group:"Beauty · sun & sand", items:[
+    { id:"b_goldensand", label:"Gilded Sand" }, { id:"b_whitebeach", label:"White Haze Beach" },
+    { id:"b_bluedusk", label:"Blue Dusk" }, { id:"b_sunvisor", label:"White Wall Sun" },
+  ]},
+  { group:"Beauty · hard light", items:[
+    { id:"b_shadowplay", label:"Shadow Play" }, { id:"b_citypower", label:"City Power" },
+  ]},
+  { group:"Beauty · machines", items:[
+    { id:"b_rivadeck", label:"Riva Deck" }, { id:"b_backseat", label:"Back Seat" },
+    { id:"b_carwindow", label:"Vintage Interior" }, { id:"b_cockpit", label:"Cockpit" },
+    { id:"b_helipad", label:"Helipad" }, { id:"b_creamcabin", label:"Cream Cabin" },
+  ]},
+  { group:"Beauty · studio", items:[
+    { id:"b_bronze", label:"Bronze Sculpt" },
   ]},
 ];
 
@@ -14093,6 +14263,7 @@ function ToolsPage({ tool, onBack, onGoTool=()=>{}, credits=9999, useCredits=()=
       {tool==="musicvideo"&&<MusicVideoStudio useCredits={useCredits} credits={credits} onBalance={onBalance} onToolUse={onToolUse} user={user} onBuyCredits={onBuyCredits} lutMedia={lutMedia} />}
       {tool==="thumbnail"&&<ThumbnailStudio useCredits={useCredits} credits={credits} onBalance={onBalance} onToolUse={onToolUse} user={user} onBuyCredits={onBuyCredits} prefill={prefill} onPrefillDone={onPrefillDone} />}
       {tool==="highfashion"&&<HighFashion credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
+      {tool==="beauty"&&<Beauty credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="stylematch"&&<StyleMatch credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="backdrop"&&<Backdrop credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="filmroom"&&<FilmRoom />}
@@ -14756,7 +14927,7 @@ const CATEGORIES = [
      restoring this block means pointing it back at cat_fakeit.
   { id:"cat_fakeit", title:"Fake It", icon:"Sparkles", blurb:"Put yourself anywhere. Upload a photo of your face, describe a place — the Amalfi Coast, a Paris café, a rooftop in Tokyo — and get a real-looking photo of you there, or bring any shot to life as a short video. Any outfit, any light. No training, no waiting. It's really you, and you never left the house.",
     tabs:[ {label:"Fake It",tool:"backdrop"}, {label:"Style Match",tool:"stylematch"}, {label:"Film Room",tool:"filmroom"}, {label:"Video Edit",tool:"videoedit"},
-           ...(FAKEIT_PRESETS_ENABLED ? [{label:"Presets",tool:"restage"}, {label:"High Fashion",tool:"highfashion"}] : []) ] },
+           ...(FAKEIT_PRESETS_ENABLED ? [{label:"Presets",tool:"restage"}, {label:"High Fashion",tool:"highfashion"}, {label:"Beauty",tool:"beauty"}] : []) ] },
      ======================================================================= */
   { id:"cat_photo", title:"Photo & Design", icon:"Image", blurb:"Every visual your business needs, made to order. Studio-grade product shots, logos, flyers, social graphics and banners — described in a sentence, finished in seconds, no designer and no photoshoot.",
     tabs:[ {label:"AI Photos",tool:"images"}, {label:"Fake It",tool:"backdrop",groupTitle:"Fake It Studio",groupBlurb:"Put yourself anywhere \u2014 same face, same pose, same outfit, a different world behind you. Match the look of a photo you like, or bring a shot to life as video.",sub:[ {label:"Fake It",tool:"backdrop"}, {label:"Style Match",tool:"stylematch"}, {label:"Video Edit",tool:"videoedit"} ]}, {label:"Film Room",tool:"filmroom"} ] },
