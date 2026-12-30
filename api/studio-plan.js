@@ -32,7 +32,6 @@
 // kills the function and the customer loses an edit they already waited through an
 // upload and a transcription for. 300 is the Vercel Pro ceiling; on Hobby the maximum
 // is 60 and the build will reject this, in which case put it back and lower WORD_LIMIT.
-import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 300;
 
 // This is a Pages Router API route, which defaults the request body to 1 MB. A
@@ -229,7 +228,7 @@ function activitySpans(activity) {
     .join("\n");
 }
 
-async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -1122,6 +1121,3 @@ async function handler(req, res) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
-
-// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
-export default withSafety(handler, { tool: "studio-plan", level: "writing", text: ["note"] });

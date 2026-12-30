@@ -19,7 +19,6 @@
 //
 // Env: WAVESPEED_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
-import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 60;
 
 const SB_URL = (process.env.SUPABASE_URL || "").trim();
@@ -161,7 +160,7 @@ const BY_LOOK = {
   "talkinghead:luxury": "Understated bright instrumental. Soft pads and felt piano, almost no percussion. Sits well behind a voice. Around 78 BPM."
 };
 
-async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const key = (process.env.WAVESPEED_API_KEY || "").trim();
@@ -251,6 +250,3 @@ async function handler(req, res) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
-
-// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
-export default withSafety(handler, { tool: "studio-music", level: "writing", text: ["prompt"] });

@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     if (!name || !email || !message) return res.status(400).json({ error: "Missing fields" });
 
     const key = (process.env.RESEND_API_KEY || "").trim();
-    const to = (process.env.CONTACT_TO_EMAIL || "").trim();
+    const to = (process.env.CONTACT_TO_EMAIL || "").trim() || "chelgyapp@gmail.com";
     if (!key || !to) return res.status(500).json({ error: "Help email is not configured yet." });
 
     const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

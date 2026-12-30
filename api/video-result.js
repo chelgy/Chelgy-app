@@ -42,7 +42,7 @@ export async function addCredits(userId, amount, reason) {
 
 // Watch the finished clip before handing it over. A clip that fails is refunded once and
 // never shown. If neither reviewer can answer, the member's next poll simply asks again;
-// after three tries the clip is let through, because its request was already reviewed.
+// after three tries the clip is withheld and refunded. Nothing is shown unchecked.
 const verdicts = new Map();
 export async function clipVerdict(id, src, opts) {
   const old = verdicts.get(id) || { tries: 0 };
@@ -50,16 +50,27 @@ export async function clipVerdict(id, src, opts) {
   const v = await checkResult(src, opts);
   const tries = old.tries + 1;
   const out = v.ok === false ? { done: true, ok: false, category: v.category }
-    : v.ok === true || tries >= 3 || v.why === "size" ? { done: true, ok: true } : { done: false, tries };
-  if (out.done && v.ok !== true && v.ok !== false) console.log("[safety] clip not checked", id, v.why || "reviewers unreachable");
+    : v.ok === true ? { done: true, ok: true }
+    : tries >= 3 || v.why === "size" ? { done: true, ok: false, category: "unchecked" } : { done: false, tries };
+  if (out.category === "unchecked") console.log("[safety] clip withheld, could not be checked", id, v.why || "reviewer unreachable");
   if (verdicts.size > 500) verdicts.clear();
   verdicts.set(id, out);
   return out;
 }
+// The video editor is left alone: it works on the member's own footage, and nothing it makes
+// (its transitions come through here) is checked or held back. The label is written by our
+// server when the job starts, so it can't be claimed from the browser.
+async function madeByEditor(id) {
+  try {
+    const r = await fetch(SB_URL + "/rest/v1/cost_log?select=tool&limit=1&id=eq." + encodeURIComponent(id), { headers: { apikey: SB_SVC, Authorization: "Bearer " + SB_SVC } });
+    const rows = await r.json();
+    return Array.isArray(rows) && !!rows[0] && rows[0].tool === "video_editor";
+  } catch { return false; }
+}
 export async function rejectClip(id, v, res) {
   const job = await claimRefund(id);
   if (job && job.user_id && job.cost) await addCredits(job.user_id, job.cost, "refund:safety");
-  return res.status(200).json({ status: "failed", output: null, error: MESSAGES.output, blocked: true, category: v.category });
+  return res.status(200).json({ status: "failed", output: null, error: v.category === "unchecked" ? "We couldn't run the safety check on this clip, so it wasn't released and your credits were refunded. Please try again." : MESSAGES.output, blocked: v.category !== "unchecked", category: v.category });
 }
 
 export default async function handler(req, res) {
@@ -133,7 +144,7 @@ export default async function handler(req, res) {
 
     const output = (d.outputs && d.outputs[0]) || null;
     // Music jobs come through here too; checkResult passes audio straight away.
-    if (status === "completed" && output) {
+    if (status === "completed" && output && !(await madeByEditor(id))) {
       const v = await clipVerdict(id, output);
       if (!v.done) return res.status(200).json({ status: "processing", output: null });
       if (!v.ok) return rejectClip(id, v, res);

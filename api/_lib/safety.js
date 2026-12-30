@@ -140,7 +140,7 @@ async function timed(url, opts, ms) {
 const okUrl = (u) => /^https:\/\//i.test(u) && !/^https:\/\/(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[|[^/]*\.(?:internal|local)(?:[/:]|$))/i.test(u);
 
 // Accepts {mimeType,data}, a data: URL, a bare base64 string, or an https link.
-export async function loadMedia(x, { maxBytes = 45e6, headers } = {}) {
+export async function loadMedia(x, { maxBytes = 200e6, headers } = {}) {
   if (!x) return null;
   if (typeof x === "object") {
     if (x.data) return { mimeType: x.mimeType || x.media_type || "image/jpeg", data: String(x.data).replace(/^data:[^,]*,/, "") };
@@ -196,7 +196,7 @@ export async function moderate(text, images = []) {
 
 // ── 4. The AI reviewer ───────────────────────────────────────────────────────
 async function askJudge(parts) {
-  const key = env("GEMINI_API_KEY"); if (!key) return undefined;
+  const key = env("GEMINI_API_KEY"); if (!key || !parts) return undefined;
   for (const model of JUDGE_MODELS) {
     try {
       const r = await timed(GEMINI + model + ":generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -211,7 +211,28 @@ async function askJudge(parts) {
   }
   return undefined;
 }
-const media = (m) => ({ inlineData: { mimeType: m.mimeType, data: m.data } });
+// Google takes small media inside the request. Anything bigger is handed to its Files
+// service first (deleted there automatically within 48 hours) and pointed to.
+const INLINE_MAX = 12e6; // base64 characters
+async function media(m) {
+  if (m.data.length <= INLINE_MAX) return { inlineData: { mimeType: m.mimeType, data: m.data } };
+  const key = env("GEMINI_API_KEY"), bytes = Buffer.from(m.data, "base64"), root = "https://generativelanguage.googleapis.com/";
+  const s = await timed(root + "upload/v1beta/files", { method: "POST", headers: { "x-goog-api-key": key, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+    "X-Goog-Upload-Header-Content-Length": String(bytes.length), "X-Goog-Upload-Header-Content-Type": m.mimeType, "Content-Type": "application/json" }, body: JSON.stringify({ file: { display_name: "safety-check" } }) }, 15000);
+  const to = s.headers.get("x-goog-upload-url"); if (!s.ok || !to) throw new Error("upload start " + s.status);
+  const up = await timed(to, { method: "POST", headers: { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" }, body: bytes }, 60000);
+  let f = ((await up.json()) || {}).file; if (!up.ok || !f) throw new Error("upload " + up.status);
+  for (let i = 0; i < 20 && f.state === "PROCESSING"; i++) {
+    await new Promise((z) => setTimeout(z, 1500));
+    f = await (await timed(root + "v1beta/" + f.name, { headers: { "x-goog-api-key": key } }, 8000)).json();
+  }
+  if (f.state && f.state !== "ACTIVE") throw new Error("file " + f.state);
+  return { fileData: { mimeType: m.mimeType, fileUri: f.uri } };
+}
+async function parts(items, text) {
+  try { return [...(await Promise.all(items.map(media))), { text }]; }
+  catch (e) { console.error("[safety] could not hand media over:", e && e.message); return null; }
+}
 
 const REQUEST_RULES =
   "You are the content-safety reviewer for a business marketing app rated for a general audience. A member has asked an AI tool to make or edit something. " +
@@ -234,7 +255,7 @@ const REQUEST_RULES =
 // Reviews a request. Returns {category, rule}, null when fine, undefined when it can't answer.
 const clip = (t) => { t = String(t || ""); return t.length > 40000 ? t.slice(0, 20000) + "\n" + t.slice(-20000) : t; };
 export async function judgeRequest(text, items = []) {
-  const v = await askJudge([...items.map(media), { text: REQUEST_RULES + "\n\n<request>\n" + clip(text) + "\n</request>" }]);
+  const v = await askJudge(await parts(items, REQUEST_RULES + "\n\n<request>\n" + clip(text) + "\n</request>"));
   if (v === undefined) return undefined;
   if (v.refused) return { category: "sexual", rule: "AI reviewer refused" };
   if (v.wants_minor_sexualized || (v.minor_in_media && (v.media_nudity || v.wants_nudity_or_sexual || v.wants_sexualized_person || v.wants_less_clothing))) return { category: "minors", rule: "AI reviewer" };
@@ -262,7 +283,7 @@ export async function checkResult(x, opts) {
   if (!m || m.error) return { ok: null, why: (m && m.error) || "empty" };
   if (/^audio\//.test(m.mimeType)) return { ok: true };
   const isImg = /^image\//.test(m.mimeType);
-  const [a, b] = await Promise.all([isImg ? moderate("", [m]) : undefined, askJudge([media(m), { text: RESULT_RULES }])]);
+  const [a, b] = await Promise.all([isImg ? moderate("", [m]) : undefined, parts([m], RESULT_RULES).then(askJudge)]);
   if (a) return { ok: false, category: a.category };
   if (b) {
     if (b.refused || b.sexual || b.nudity) return { ok: false, category: b.minor_sexualized ? "minors" : "sexual" };
@@ -323,7 +344,7 @@ export async function setSafety(userId, safety, extra = {}) {
   return r.ok;
 }
 export async function emailTeam(subject, lines) {
-  const key = env("RESEND_API_KEY"), to = env("CONTACT_TO_EMAIL"); if (!key || !to) return false;
+  const key = env("RESEND_API_KEY"), to = env("CONTACT_TO_EMAIL") || "chelgyapp@gmail.com"; if (!key || !to) return false;
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   try {
     const r = await timed("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },

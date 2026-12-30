@@ -10,6 +10,7 @@
 //
 // Gemini primary, GPT fallback. Override with EDL_ENGINE=openai.
 
+import { withSafety } from "./_lib/safety.js";
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4.1";
 // MODELS, MATCHING api/studio-plan.js.
 //
@@ -712,7 +713,7 @@ function priceLadder(generatedSeconds) {
 
 // ---------------------------------------------------------------------------
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
 
   try {
@@ -806,3 +807,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ ok: false, error: String(err.message || err) });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "studio-edl", level: "writing", text: ["message", "notes", "subject", "revision"] });
