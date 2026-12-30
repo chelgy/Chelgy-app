@@ -1,5 +1,5 @@
 // api/create-membership-checkout.js
-// Creates a REAL Stripe SUBSCRIPTION Checkout session for the $100/month Chelgy
+// Creates a REAL Stripe SUBSCRIPTION Checkout session for the $99.99/month Chelgy
 // membership (regular members — separate from the marketer membership flow).
 //
 // Why this exists: a hosted Payment Link can't tell the webhook WHICH user paid,
@@ -7,12 +7,12 @@
 // checkout session AND the subscription, so activation, renewals and cancellation
 // all wire up automatically in api/stripe-webhook.js.
 //
-// The price is owned by the server (env var, never the browser), and the buyer is
+// The price is owned by the server (below, never the browser), and the buyer is
 // verified from their Supabase login token. Credits/status are granted by the
 // webhook + the monthly claim — never here.
 //
 // Required Vercel env vars:
-//   SUPABASE_URL, SUPABASE_ANON_KEY, STRIPE_SECRET_KEY, STRIPE_MEMBER_PRICE_ID
+//   SUPABASE_URL, SUPABASE_ANON_KEY, STRIPE_SECRET_KEY
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -32,9 +32,7 @@ export default async function handler(req, res) {
     if (!uRes.ok || !u || !u.id) return res.status(401).json({ error: "Your session expired. Please log in again." });
 
     const STRIPE_SECRET = (process.env.STRIPE_SECRET_KEY || "").trim();
-    const PRICE = (process.env.STRIPE_MEMBER_PRICE_ID || "price_1Tn7EQBHcqB4fDLDuIiOut6S").trim();
     if (!STRIPE_SECRET) return res.status(500).json({ error: "Payments are not configured yet." });
-    if (!PRICE) return res.status(500).json({ error: "Membership plan is not configured yet." });
 
     const origin = req.headers.origin || ("https://" + (req.headers.host || "chelgy.app"));
 
@@ -51,8 +49,11 @@ export default async function handler(req, res) {
     // Metadata on the SUBSCRIPTION → used by customer.subscription.deleted (cancellation)
     params.append("subscription_data[metadata][user_id]", u.id);
     params.append("subscription_data[metadata][kind]", "member_membership");
-    // The $100/month recurring price (server-owned)
-    params.append("line_items[0][price]", PRICE);
+    // The $99.99/month recurring price (server-owned)
+    params.append("line_items[0][price_data][currency]", "usd");
+    params.append("line_items[0][price_data][unit_amount]", "9999"); // $99.99, the same as the App Store
+    params.append("line_items[0][price_data][recurring][interval]", "month");
+    params.append("line_items[0][price_data][product_data][name]", "Chelgy Membership");
     params.append("line_items[0][quantity]", "1");
 
     const sRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {

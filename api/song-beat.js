@@ -10,6 +10,7 @@
 // not. Someone can reshape the arrangement as many times as they like and only
 // pay when they hear it.
 
+import { withSafety } from "./_lib/safety.js";
 const EL = "https://api.elevenlabs.io/v1";
 const MODEL = "music_v2";          // respects section durations; music_v1 does not
 const BEAT_COST = 400;             // must match COSTS.songBeat in App.jsx
@@ -153,7 +154,7 @@ function buildCompositionPlan({ genre, instruments, key, tempo, chords, style, s
   };
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
 
   const apiKey = process.env.ELEVENLABS_API_KEY;
@@ -280,3 +281,6 @@ export default async function handler(req, res) {
 
 export const config = { api: { bodyParser: { sizeLimit: "1mb" } } };
 export { GENRES, buildPrompt };
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "song-beat", level: "writing", text: ["style", "instruments", "sections"] });

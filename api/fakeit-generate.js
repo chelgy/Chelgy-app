@@ -12,6 +12,7 @@
 // ENV VARS: FAL_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 // ============================================================================
 
+import { withSafety } from "./_lib/safety.js";
 const FAL_KEY = process.env.FAL_KEY || '';
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -47,7 +48,7 @@ async function getUserId(req) {
   return (u && u.id) || null;
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
   if (!FAL_KEY || !SUPABASE_URL || !SERVICE_KEY) { res.status(500).json({ error: 'Server not configured' }); return; }
 
@@ -149,3 +150,6 @@ export default async function handler(req, res) {
     res.status(500).json({ error: (err && err.message) || 'Could not create that image.' });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "fakeit-generate", person: true, text: ["prompt"] });

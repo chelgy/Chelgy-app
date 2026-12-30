@@ -6,6 +6,9 @@
 //
 // Env: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety, checkResult, MESSAGES } from "./_lib/safety.js";
+
+export const maxDuration = 120;
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_ANON = (process.env.SUPABASE_ANON_KEY || "").trim();
 
@@ -41,7 +44,7 @@ async function releaseGift(token) {
   } catch {}
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -90,8 +93,16 @@ export default async function handler(req, res) {
     }
 
     const image = "data:" + img.inlineData.mimeType + ";base64," + img.inlineData.data;
+    const seen = await checkResult(image);
+    if (seen.ok !== true) {
+      await releaseGift(token);
+      return res.status(400).json({ error: "That picture didn't pass our safety check. Please try again.", blocked: seen.ok === false });
+    }
     return res.status(200).json({ image, remaining });
   } catch (e) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "gift-image", text: ["prompt"] });

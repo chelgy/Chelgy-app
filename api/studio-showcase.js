@@ -22,6 +22,7 @@
 // per-edit number is visible, since frame count drives it.
 // Env: ANTHROPIC_API_KEY, GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 90;
 
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
@@ -94,7 +95,7 @@ async function callClaudeVision(AKEY, system, frames, instruction) {
   return { ok: false, error: lastErr };
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const AKEY = (process.env.ANTHROPIC_API_KEY || "").trim();
@@ -255,3 +256,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "studio-showcase", level: "writing", text: ["note"] });

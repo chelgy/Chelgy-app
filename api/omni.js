@@ -10,6 +10,7 @@
 // because duration isn't a controllable field, flat pricing never undercharges.
 // Env: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 60; // create can take a moment before returning the file URI
 
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
@@ -66,7 +67,7 @@ async function logCost(id, userId, tool, model, credits, estUsd) {
   } catch {}
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -160,3 +161,6 @@ function extractFileId(data) {
   }
   return null;
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "omni", text: ["prompt"], media: ["image", "reference_images"] });

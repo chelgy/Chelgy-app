@@ -15,6 +15,9 @@
 // job starts and refunded automatically if submission fails.
 // Env: WAVESPEED_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety } from "./_lib/safety.js";
+
+export const maxDuration = 120;
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_ANON = (process.env.SUPABASE_ANON_KEY || "").trim();
 const SB_SVC  = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
@@ -82,7 +85,7 @@ function editCost(resolution, duration) {
   return Math.round(rate * d * 1.85);
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -158,3 +161,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "video-edit", text: ["prompt"], media: ["video", "reference_images"] });

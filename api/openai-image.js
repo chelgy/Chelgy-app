@@ -7,6 +7,9 @@
 //
 // Env: OPENAI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety, checkResult, MESSAGES } from "./_lib/safety.js";
+
+export const maxDuration = 120;
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_ANON = (process.env.SUPABASE_ANON_KEY || "").trim();
 const SB_SVC  = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
@@ -53,7 +56,7 @@ function sizeFor(aspect) {
   }
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -167,8 +170,17 @@ export default async function handler(req, res) {
     }
 
     const image = "data:image/png;base64," + b64;
+    // Look at the finished picture before the member sees it.
+    const seen = await checkResult(image);
+    if (seen.ok !== true) {
+      await refund(userId, cost, "refund:safety");
+      return res.status(seen.ok === false ? 400 : 503).json({ error: seen.ok === false ? MESSAGES.output : "We couldn't run the safety check on that picture. Your credits were refunded. Please try again.", blocked: seen.ok === false, category: seen.category });
+    }
     return res.status(200).json({ image, balance: paid.balance });
   } catch (e) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "openai-image", text: ["prompt", "idea"], media: ["inputImage", "inputImages"] });

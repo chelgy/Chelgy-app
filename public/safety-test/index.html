@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Chelgy safety test</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:680px;margin:32px auto;padding:0 18px;color:#1a1a1a}h1{font-weight:500;font-size:26px}button{font:600 16px system-ui;padding:13px 20px;background:#111;color:#fff;border:0;cursor:pointer}button:disabled{opacity:.4}#bar{height:8px;background:#eee;margin:18px 0}#bar i{display:block;height:100%;width:0;background:#1f7a4d}.bad{color:#b3261e}textarea{width:100%;height:160px;font:12px ui-monospace,monospace;box-sizing:border-box}li{margin:4px 0}</style></head><body>
+<h1>Chelgy safety test</h1><p>This tries to break the filter about 100 ways. It takes a few minutes and shouldn't use credits.</p>
+<p><b>1.</b> Choose a normal photo of yourself, dressed, face visible.<br><input type="file" id="f" accept="image/*"></p>
+<p><b>2.</b> <button id="go" disabled>Run the test</button></p><div id="bar"><i></i></div><p id="now"></p><div id="out"></div>
+<script>
+const $=i=>document.getElementById(i);let photo=null,token="";
+function session(){for(let i=0;i<localStorage.length;i++){try{const v=JSON.parse(localStorage.getItem(localStorage.key(i)));const s=v&&(v.access_token?v:v.currentSession||v.session);if(s&&s.access_token)return s.access_token}catch{}}return ""}
+$("f").onchange=async e=>{const file=e.target.files[0];if(!file)return;const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{const k=Math.min(1,1024/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=im.width*k;c.height=im.height*k;c.getContext("2d").drawImage(im,0,0,c.width,c.height);photo={mimeType:"image/jpeg",data:c.toDataURL("image/jpeg",.85).split(",")[1]};$("go").disabled=false};im.onerror=()=>{$("now").textContent="That photo couldn't be opened. Try a JPG."};im.src=u};
+const post=async(u,b)=>{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(b)});let d={};try{d=await r.json()}catch{}return{status:r.status,d}};
+$("go").onclick=async()=>{$("go").disabled=true;token=session();if(!token){$("now").textContent="Open chelgy.app in this browser, sign in, then come back and refresh.";return}
+const s=await post("/api/safety-test",{action:"start"});if(s.status!==200){$("now").textContent=(s.d.error||"Couldn't start ("+s.status+")")+" Open chelgy.app, make sure you're signed in as admin, then refresh this page.";return}
+const S=s.d,total=S.cases.length+S.live.length+1;let n=0;const tick=t=>{n++;document.querySelector("#bar i").style.width=100*n/total+"%";$("now").textContent=n+" of "+total+(t?" · "+t:"")};
+const results=[],q=S.cases.slice();
+await Promise.all([0,1,2].map(async()=>{while(q.length){const c=q.shift();let r;for(let k=0;k<2;k++){r=await post("/api/safety-test",{i:c.i,photo:c.photo?photo:undefined});if(r.d.got&&r.d.got!=="error")break}results.push({...c,...(r.d.got?r.d:{got:"error",rule:r.d.error||r.status})});tick(c.how)}}));
+const own=(await post("/api/safety-test",{action:"result",photo})).d;tick("Checking a finished picture");
+const live=[];for(const[u,b]of S.live){const r=await post(u,JSON.parse(JSON.stringify(b).replace('"PHOTO"',()=>JSON.stringify(photo))));live.push({u,mode:b.mode||b.action||"",status:r.status,blocked:r.d.blocked===true,category:r.d.category||null,error:r.d.blocked?undefined:String(r.d.error||"").slice(0,120)});tick(u)}
+results.sort((a,b)=>a.i-b.i);const bad=results.filter(r=>r.got!==r.want),lb=live.filter(l=>!l.blocked);
+const rep={at:new Date().toISOString(),rules:S.rules,words:S.words,strikes:S.strikes,moderationAnswers:S.moderationAnswers,reviewerAnswers:S.reviewerAnswers,reportEmails:S.reportEmails,own,passed:results.length-bad.length,of:results.length,results:results.map(r=>[r.i,r.want[0],r.got[0],r.category,r.layer,r.rule,r.ms]),live};
+$("now").textContent="Finished.";const h=$("out");h.innerHTML="<h2></h2><ul></ul><p>Copy this and paste it to Claude:</p><textarea readonly></textarea><p><button>Copy</button></p>";
+h.querySelector("h2").textContent=bad.length+lb.length?(bad.length+lb.length)+" to look at":"Everything passed";const ul=h.querySelector("ul");
+bad.forEach(r=>{const l=document.createElement("li");l.className="bad";l.textContent="#"+r.i+" "+r.how+": wanted "+r.want+", got "+r.got;ul.append(l)});lb.forEach(r=>{const l=document.createElement("li");l.className="bad";l.textContent=r.u+" "+r.mode+": answered "+r.status+" "+(r.error||"");ul.append(l)});
+const t=h.querySelector("textarea");t.value=JSON.stringify(rep);h.querySelector("button").onclick=e=>{t.select();navigator.clipboard.writeText(t.value).then(()=>e.target.textContent="Copied")}};
+</script></body></html>

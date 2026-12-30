@@ -1,7 +1,7 @@
 // api/marketer-checkout.js
-// Starts a REAL Stripe subscription checkout for the $100/mo Chelgy Marketer membership.
+// Starts a REAL Stripe subscription checkout for the $99.99/mo Chelgy Marketer membership.
 //
-// Mirrors create-checkout.js: the SERVER owns the price ($100/mo) so the browser
+// Mirrors create-checkout.js: the SERVER owns the price ($99.99/mo) so the browser
 // can't cheat it, and the buyer is verified from their Supabase login token.
 // The membership is only switched ON by api/stripe-webhook.js after Stripe
 // confirms the payment cleared — never here.
@@ -49,7 +49,7 @@ export default async function handler(req, res) {
     // Inline recurring price — no pre-created Stripe product needed
     params.append("line_items[0][quantity]", "1");
     params.append("line_items[0][price_data][currency]", "usd");
-    params.append("line_items[0][price_data][unit_amount]", "10000"); // $100.00
+    params.append("line_items[0][price_data][unit_amount]", "9999"); // $99.99
     params.append("line_items[0][price_data][recurring][interval]", "month");
     params.append("line_items[0][price_data][product_data][name]", "Chelgy Marketer Membership");
 

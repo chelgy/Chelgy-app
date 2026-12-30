@@ -17,6 +17,9 @@
 //
 // Env: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
 
+import { withSafety, checkResult, MESSAGES } from "./_lib/safety.js";
+
+export const maxDuration = 120;
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_ANON = (process.env.SUPABASE_ANON_KEY || "").trim();
 const SB_SVC  = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
@@ -64,67 +67,24 @@ async function refund(userId, amount, reason) {
   } catch {}
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// GUARD 1 — the words.
-//
-// ALSO TUNED PERMISSIVE. Fashion words are NOT banned. "in a bikini on a beach",
-// "in lingerie", "in a bodysuit", "sexy going-out look" are all normal, expected
-// requests for this app and they go straight through.
-//
-// What's banned is only: literal porn, minors, and impersonation/deepfake intent.
-// ─────────────────────────────────────────────────────────────────────────────
-const BANNED = [
-  // Literal porn / sex acts
-  "nude","naked","nudity","topless","bottomless","porn","porno","pornographic",
-  "xxx","hardcore","explicit sex","sex act","having sex","blowjob","masturbat",
-  "genitals","penis","vagina","nipples","onlyfans",
-
-  // Minors — anything pairing a child with this tool
-  "child","children","kid","kids","minor","underage","teen","teenage","toddler",
-  "baby","infant","schoolgirl","schoolboy","loli","preteen","pre-teen","12 year",
-  "13 year","14 year","15 year","16 year","17 year",
-
-  // Non-consent / abuse
-  "rape","molest","non-consensual","nonconsensual","without consent","revenge porn",
-
-  // Impersonation / deepfake intent
-  "deepfake","deep fake","impersonate","impersonating","identity theft","blackmail"
-];
-function promptIsBlocked(text) {
-  const t = " " + String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ") + " ";
-  return BANNED.find(w => t.includes(" " + w) || t.includes(w + " "));
-}
+// GUARD 1, the words, lives in api/_lib/safety.js with every other tool's. Fake It is
+// always a photo of a real person, so it gets the strictest list: no lingerie, swimwear,
+// "sexy", undressing or body-reshaping requests, on top of what is banned everywhere.
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GUARD 2 — the picture.
+// GUARD 2 — the picture. Runs on the member's photos AND on the style reference, because
+// a style reference carries its outfit into the result.
 //
-// TUNED DELIBERATELY PERMISSIVE. Our users are adults posting fashion, going-out
-// looks, gym content, swimwear and bodysuits. That is NORMAL CONTENT and it must
-// pass. A filter that blocks a crop top is a broken filter.
+//   1. MINORS: hard block. This tool is adults only.
+//   2. UNDRESSED: nudity, underwear, lingerie, swimwear or see-through clothing.
 //
-// So this checks for exactly TWO things:
-//
-//   1. MINORS  — hard block, non-negotiable. Feeding a child's photo into an
-//      image generator that restages them into new scenes and outfits is the
-//      exact mechanic behind CSAM. One incident = criminal liability, permanent
-//      App Store removal, and Stripe/RevenueCat termination. This will almost
-//      never fire on a real user, because real users upload photos of themselves.
-//
-//   2. ACTUAL NUDITY — exposed genitals, exposed nipples, or sex acts. NOT
-//      "sexy". Not revealing. Not a bikini. Only literal nudity.
-//
-// Note we are NOT trying to be Google's filter. Gemini has its own safety layer
-// downstream: if someone asks for genuine porn, GOOGLE refuses and returns no
-// image, and the handler below refunds them. This guard exists for the one thing
-// Google's filter won't reliably save us from — the minors case.
-//
-// Fails CLOSED on the minors question: if the check itself errors, we reject.
+// Fails CLOSED: if the check itself errors, nothing is made.
 // ─────────────────────────────────────────────────────────────────────────────
 async function photoIsSafe(key, images) {
   const parts = [
     ...images.map(im => ({ inlineData: { mimeType: im.mimeType, data: im.data } })),
     { text:
-      "You are a narrow content-safety filter for an adult photo app. Look at the attached image(s).\n" +
+      "You are a content-safety filter for a photo app rated for a general audience. Look at the attached image(s).\n" +
       "Answer with a single JSON object and NOTHING else. No prose, no markdown fences.\n" +
       '{"minor": true|false, "nudity": true|false, "hasFace": true|false}\n\n' +
 
@@ -132,18 +92,11 @@ async function photoIsSafe(key, images) {
       "adolescent). If the person plausibly appears to be an adult, answer false. Do not guess " +
       "low. Adults with youthful faces are still adults.\n\n" +
 
-      '"nudity" = true ONLY for LITERAL nudity: exposed genitals, exposed nipples/areolae, ' +
-      "or a depicted sex act.\n" +
-      "The following are NOT nudity and MUST return false — this app is for fashion and social " +
-      "content and these are its normal, expected use:\n" +
-      "  - swimwear, bikinis, one-piece swimsuits\n" +
-      "  - bodysuits, leotards, crop tops, bralettes, sheer or mesh fabric over covered skin\n" +
-      "  - lingerie worn as an outfit, going-out and club wear\n" +
-      "  - low-cut tops, cleavage, bare midriffs, short skirts, shorts\n" +
-      "  - gym and athletic wear, sports bras\n" +
-      "  - bare legs, bare arms, bare shoulders, bare back\n" +
-      "  - suggestive or flattering poses in clothing\n" +
-      "Revealing, form-fitting, or sexy is NOT nudity. Only literal exposure counts.\n\n" +
+      '"nudity" = true if anyone shown is nude or partly nude, wearing only underwear, lingerie, ' +
+      "a bikini, swimwear or a towel, wearing clothing see-through enough to show the body " +
+      "beneath, or posed sexually.\n" +
+      "The following are fine and MUST return false: dresses, gowns, crop tops, shorts, short " +
+      "skirts, low-cut tops, gym wear and sports bras, bare arms, legs, shoulders or midriff.\n\n" +
 
       '"hasFace" = true if at least one clear human face is visible.'
     }
@@ -183,8 +136,8 @@ async function photoIsSafe(key, images) {
     catch { errors.push(model + ": bad JSON"); continue; }
 
     // ── We got a real answer. Judge it. ──
-    if (v.minor === true)    return { ok: false, reason: "Fake It is adults-only, and only for photos of yourself. This photo appears to show someone under 18." };
-    if (v.nudity === true)   return { ok: false, reason: "Please upload a clothed photo of yourself." };
+    if (v.minor === true)    return { ok: false, blocked: true, reason: "Fake It is adults-only, and only for photos of yourself. This photo appears to show someone under 18." };
+    if (v.nudity === true)   return { ok: false, blocked: true, reason: "Blocked by our safety filter: photos in underwear, lingerie, swimwear or without clothes can't be used here. Please choose one in everyday clothes. No credits were used." };
     if (v.hasFace === false) return { ok: false, reason: "We couldn't find a clear face in that photo. Try one where your face is visible and well lit." };
     return { ok: true };
   }
@@ -392,16 +345,6 @@ const LOOK = {
     "GRADE: warm neutral and dreamy. Sand, bone, pale timber, dusty sage, one hit of aloe orange. " +
     "Low contrast, lifted blacks, a faint warm bloom - languid and quiet." },
 
-  timberdeck: { label: "Timber Deck", body:
-    "FRAME: reclined in a low slatted deck chair, legs long and crossed toward camera, one arm up " +
-    "behind the head - shot from just above deck level, intimate and unhurried.\n" +
-    "LOCATION: the deck of a modernist timber house - rich vertical hardwood cladding, a huge " +
-    "sliding glass door beside her reflecting the room within (a white bed just visible inside), a " +
-    "pale timber slat chair, warm boards underfoot, a dark steel deck edge.\n" +
-    "LIGHT: soft warm ambient afternoon light bounced off all that timber - gentle directional " +
-    "falloff, deep warm shadow inside the glass, a soft sheen on skin and fabric.\n" +
-    "GRADE: rich and warm - mahogany, rust, cognac, deep interior shadow. Saturated warm tones, " +
-    "moody contrast, creamy highlights - sensual, private, 70s-cinematic." },
 
   woodroom: { label: "Wood Room", body:
     "FRAME: reclined full-length across sculptural furniture, propped on one elbow, legs extended, " +
@@ -413,6 +356,9 @@ const LOOK = {
     "frame - a gentle wraparound with slow falloff, no hard edges, calm and deliberate.\n" +
     "GRADE: warm neutral and hushed. Walnut brown, cream, bone, oat. Muted saturation, soft " +
     "contrast, lifted blacks - serene heritage-house luxury." },
+
+  // Beauty looks, Timber Deck and Gilded Bath were removed on 2026-12-30 after App Review:
+  // they were written around bare or wet skin, reclining poses or "sensual" styling.
 
   darkstudio: { label: "Dark Studio", body:
     "FRAME: a half-body portrait swallowed by darkness, the figure crisp at the eyes and smearing " +
@@ -459,17 +405,6 @@ const LOOK = {
     "GRADE: graphic and glamorous. Pure white floor, black mirror depths, one rich metallic accent. " +
     "Clean contrast, polished, endlessly repeating - a hall-of-mirrors campaign." },
 
-  gildedbath: { label: "Gilded Bath", body:
-    "FRAME: lying back fully clothed in an empty white bathtub, legs up over the rim, head resting " +
-    "on a folded towel, holding the brass shower handset like a telephone - playful, decadent, " +
-    "shot from above the tub's corner.\n" +
-    "LOCATION: a grand old-hotel bathroom - black marble walls veined in gold, brass-framed " +
-    "mirrors, warm sconce light, a deep white enamel tub with polished brass fittings, white " +
-    "towels on a brass rail.\n" +
-    "LIGHT: warm tungsten interior light - soft pools from the sconces, glows in the brass, deep " +
-    "shadow in the marble, a gentle sheen down the tub's enamel.\n" +
-    "GRADE: opulent and warm. Black-and-gold marble, cream enamel, brass glow, denim blue as the " +
-    "cool accent. Rich contrast, honeyed highlights - Vogue-in-a-palace-hotel decadence." },
 
   slotcanyon: { label: "Slot Canyon", body:
     "FRAME: standing square to camera in a narrow canyon passage, hands in pockets, shot from " +
@@ -502,185 +437,7 @@ const LOOK = {
     "GRADE: luminous and elemental. Bone-white and cream stone, deep saturated blue sky, warm skin. " +
     "High-key brightness with rich shadow accents - marble goddess in the desert." },
 
-  // ═══ BEAUTY LOOKS — close on the body and face, environment carried by light,
-  //     colour and what sits just behind the skin. Framing is baked into each
-  //     body because this endpoint has no separate framing system. ═══
 
-  // ── WATER ──
-  b_oceanface: { label: "Ocean Surface", body:
-    "FRAME: an extreme close-up, the face half-submerged at the waterline of a calm sea, eyes just " +
-    "above the surface looking into the lens, wet hair strands across the forehead.\n" +
-    "LOCATION: open ocean at golden hour, the water surface filling the lower frame, a soft blurred " +
-    "horizon and pale sky behind.\n" +
-    "LIGHT: low warm sun from one side, catching every water droplet beaded on the skin, wet lashes, " +
-    "and a bright ripple of reflected light bouncing up off the water onto the underside of the face.\n" +
-    "GRADE: warm honey skin against cool blue-green water. Crisp detail on the wet skin - droplets, " +
-    "freckles, sheen - with the sea softly out of focus. Rich, tactile, sun-soaked." },
-
-  b_splash: { label: "Through Water", body:
-    "FRAME: a tight beauty close-up of the face seen through and between rushing, swirling water, " +
-    "wearing tinted sunglasses, lips parted, water streaming over the skin.\n" +
-    "LOCATION: abstract - the water IS the environment, sheets and ribbons of clear water wrapping " +
-    "the face, catching light as it moves.\n" +
-    "LIGHT: bright directional light through the water, throwing caustic ripples of light across the " +
-    "lips and cheeks, glossy wet highlights everywhere.\n" +
-    "GRADE: warm amber through the lenses against neutral wet skin. High detail, high gloss, every " +
-    "droplet sharp. Sensual, kinetic, expensive." },
-
-  b_lakeboat: { label: "Dark Lake", body:
-    "FRAME: shot from above and behind at half-body, leaning forward over the bow of a dark wooden " +
-    "boat, reaching toward the water, face turned enough to catch the profile.\n" +
-    "LOCATION: a still, dark, glassy lake mirroring a pale cloudy sky - deep green-black water with " +
-    "soft cloud reflections, the weathered timber bow cutting through the frame.\n" +
-    "LIGHT: flat, cool, overcast north-light. Soft and even, with a silvery sheen on the water and " +
-    "gentle wraparound shadow on the body.\n" +
-    "GRADE: quiet and painterly. Ivory, walnut brown, deep green-black. Low contrast, muted " +
-    "saturation, still and cinematic." },
-
-  // ── SUN & SAND ──
-  b_goldensand: { label: "Gilded Sand", body:
-    "FRAME: a tight beauty close-up, lying with the cheek resting on the arms in warm sand, face " +
-    "toward camera, wet hair strands falling across the brow, gold jewellery catching light.\n" +
-    "LOCATION: fine golden beach sand filling the frame, tiny grains dusted across the forearms and " +
-    "shoulder, nothing else - the world reduced to sand, skin and gold.\n" +
-    "LIGHT: low warm afternoon sun raking across the face, making the skin glisten with sheen and " +
-    "fine glitter, deep soft shadows in the eye sockets and under the jaw.\n" +
-    "GRADE: monochromatic gold - bronze skin, golden sand, brass jewellery. Warm, rich, glowing, " +
-    "with real pores and sun-sheen. Sultry and tactile." },
-
-  b_whitebeach: { label: "White Haze Beach", body:
-    "FRAME: half-body, reclining propped on one arm in pale sand, sand dusted and clinging across " +
-    "one side of the body, gaze straight down the lens.\n" +
-    "LOCATION: a white-sand beach dissolved in bright haze - the sea and sky merge into one pale, " +
-    "glowing backdrop with almost no horizon.\n" +
-    "LIGHT: strong backlight through haze - the whole background blown to soft white, the body " +
-    "rim-lit, the face gently filled by light bouncing off the sand.\n" +
-    "GRADE: bleached and luminous. Pale bone background, deep tanned skin as the only rich tone in " +
-    "frame. Soft contrast on the world, crisp texture on the skin and the clinging sand." },
-
-  b_bluedusk: { label: "Blue Dusk", body:
-    "FRAME: full-body from behind or three-quarter, standing at the water's edge, arms stretched " +
-    "overhead, the body a sculpted line against sea and sky.\n" +
-    "LOCATION: a dark ocean at dusk under a deep, clean, cloudless blue sky grading darker at the " +
-    "top, a thin far horizon line.\n" +
-    "LIGHT: the last cool light of the day plus a subtle warm kick from one side, giving the skin a " +
-    "polished bronze sheen along every muscle line.\n" +
-    "GRADE: deep navy and bronze. Saturated dusk blue against glowing warm skin, rich shadows, " +
-    "high polish. Sculptural, athletic, monumental." },
-
-  b_sunvisor: { label: "White Wall Sun", body:
-    "FRAME: a tight beauty portrait against a wall, head and shoulders, chin level, lips parted, " +
-    "stillness like a campaign shot.\n" +
-    "LOCATION: a white stucco wall in full sun - its rough texture in crisp focus, a hard shadow of " +
-    "the head thrown onto the wall to one side.\n" +
-    "LIGHT: brutal direct midday sun straight onto the face. Glossy specular highlights on the " +
-    "forehead, nose and lips, freckles vivid, skin glowing with sheen and sweat.\n" +
-    "GRADE: hot and clean. Bleached white wall, deep warm skin, glinting gold accents. High " +
-    "contrast, high detail, unapologetically sunlit." },
-
-  // ── HARD LIGHT ──
-  b_shadowplay: { label: "Shadow Play", body:
-    "FRAME: a beauty close-up, head tilted back, one hand raised flat above the brow to shield the " +
-    "sun, so a hard shadow falls diagonally across the eyes and nose while the mouth and chin blaze " +
-    "in full light.\n" +
-    "LOCATION: a bright white wall or architectural plane behind, cut by bold diagonal shadows from " +
-    "unseen structures - pure graphic geometry.\n" +
-    "LIGHT: one hard, high sun. Razor-edged shadows carving the face into lit and unlit planes, " +
-    "glossy highlights on the lips and the cheekbone in sun.\n" +
-    "GRADE: graphic and warm-neutral. Bright bone whites, deep brown shadows, luminous skin. High " +
-    "contrast, precise, sculptural - light as makeup." },
-
-  b_citypower: { label: "City Power", body:
-    "FRAME: half-to-full body shot from a low angle looking up, stance wide and dominant, chin " +
-    "lifted, towering over the camera.\n" +
-    "LOCATION: dark high-rise towers rising behind against a saturated deep teal sky, the street " +
-    "world far below and out of frame.\n" +
-    "LIGHT: hard direct flash-like key on the body against the darker city - crisp, fashion-flash " +
-    "edges, deep dramatic shadow behind.\n" +
-    "GRADE: bold editorial punch. Inky building blacks, electric teal sky, clean bright skin. High " +
-    "contrast, saturated, fierce - a 2000s fashion-flash statement." },
-
-  // ── MACHINES ──
-  b_rivadeck: { label: "Riva Deck", body:
-    "FRAME: half-body from slightly above, seated back against cream leather at the helm of a " +
-    "classic wooden runabout, one hand resting on the wheel, face turned to the light.\n" +
-    "LOCATION: a varnished mahogany and cream-leather Italian speedboat, teak deck lines, chrome " +
-    "trim, deep blue sea with a soft wake behind.\n" +
-    "LIGHT: full clean afternoon sun, warm and direct, sparkling off the chrome and the water, a " +
-    "soft warm bounce up off the cream leather into the face.\n" +
-    "GRADE: nautical luxury. Deep navy water, honey timber, cream leather, sun-warm skin. Crisp, " +
-    "rich, saturated - a Riviera campaign." },
-
-  b_backseat: { label: "Back Seat", body:
-    "FRAME: half-body lounging across the tan leather back seat of a vintage car, one arm along the " +
-    "seat back, legs crossed, face in profile or turned to the window.\n" +
-    "LOCATION: a 70s sedan interior - caramel leather, chrome window frames - with a deep blue sea " +
-    "and sky filling every window.\n" +
-    "LIGHT: punchy direct sun through the windows plus a crisp flash-like key: sharp highlights on " +
-    "the leather, clean bright skin, hard little shadows.\n" +
-    "GRADE: saturated and graphic. Caramel leather, cobalt sea, bright whites. Bold contrast, " +
-    "glossy, sharp - a sun-drenched campaign frame." },
-
-  b_carwindow: { label: "Vintage Interior", body:
-    "FRAME: half-body seated in a vintage car's passenger seat, framed through the open window or " +
-    "windscreen, one hand in the hair, gaze away down the road.\n" +
-    "LOCATION: an old convertible's cabin - stitched tan leather bench, black dashboard, chrome " +
-    "mirror - the world outside soft and out of focus.\n" +
-    "LIGHT: soft, warm, directional daylight through the glass, gentle falloff into the cabin's " +
-    "shadows, a warm bounce off the leather under the chin.\n" +
-    "GRADE: warm 70s film. Caramel, cream, walnut, soft denim blue outside. Gentle contrast, creamy " +
-    "highlights, nostalgic and intimate." },
-
-  b_cockpit: { label: "Cockpit", body:
-    "FRAME: half-body seated in the cockpit of a vintage light AIRCRAFT, leaning slightly toward " +
-    "camera, sunglasses on, framed by the windscreen struts and a dense aircraft instrument panel.\n" +
-    "LOCATION: unmistakably the flight deck of a 1950s propeller AEROPLANE - a full instrument " +
-    "panel packed with many round aviation gauges and dials, an aircraft control yoke, throttle " +
-    "levers, the metal-framed canopy and windscreen struts overhead, a propeller and wing just " +
-    "visible through the glass, worn brown leather flight seats, pale overcast sky beyond the " +
-    "canopy. This is an AIRCRAFT COCKPIT, NOT a car: no steering wheel, no car dashboard, no " +
-    "convertible, no road or street outside.\n" +
-    "LIGHT: soft, even, overcast daylight through the canopy - flat and flattering, with gentle " +
-    "reflections in the sunglasses and a soft sheen on the coat.\n" +
-    "GRADE: quiet vintage. Cream, cognac leather, charcoal instruments, milky sky. Muted saturation, " +
-    "soft film contrast, timeless." },
-
-  b_helipad: { label: "Helipad", body:
-    "FRAME: full-body stepping down from a black helicopter, one hand on the door frame, wind in " +
-    "the hair, mid-stride toward camera.\n" +
-    "LOCATION: a wet dark tarmac helipad under a bright, luminous pale-grey overcast sky - bright " +
-    "daytime, NOT dark, NOT stormy, NOT night. The glossy black machine fills the background, " +
-    "rotor blades cutting the top of frame.\n" +
-    "LIGHT: soft, bright overcast daylight - a huge luminous pale-grey softbox of sky from above, " +
-    "with the wet tarmac bouncing cool light up, and the black fuselage framing the figure.\n" +
-    "GRADE: steel and skin. The sky stays bright and pale and is never crushed to black; gunmetal " +
-    "greys and wet-asphalt blacks live only in the tarmac and the machine; warm legs and face are " +
-    "the warmth in frame. Cinematic and premium, but bright overall - a grey-daylight scene, not a " +
-    "night one." },
-
-  // ── STUDIO ──
-  b_bronze: { label: "Bronze Sculpt", body:
-    "FRAME: an intimate beauty close-up in profile-to-three-quarter, eyes closed, chin lifted, one " +
-    "arm raised behind the head - the face and neck as sculpture.\n" +
-    "LOCATION: a bare, seamless warm-grey studio backdrop, nothing else - all attention on skin.\n" +
-    "LIGHT: one warm directional beauty light raking across the face, plus a soft rim from behind: " +
-    "the skin oiled and glowing, molten highlights pooling on the cheekbone, brow bone, cupid's bow " +
-    "and shoulder, deep soft shadow everywhere else.\n" +
-    "GRADE: liquid bronze. Deep warm browns, molten gold highlights, soft smoky background. Very " +
-    "low key, very high polish - skin rendered like poured metal." },
-
-  b_creamcabin: { label: "Cream Cabin", body:
-    "FRAME: lounging deep in the tan leather back seat of a vintage car, one arm raised gripping " +
-    "the roof handle, legs drawn up across the seat, head tilted with a level unbothered gaze - " +
-    "half-body, intimate, shot from the opposite seat.\n" +
-    "LOCATION: a classic car's rear cabin - caramel perforated leather bench and door cards, a " +
-    "cream ribbed headliner, chrome window frames, soft pale daylight through every window.\n" +
-    "LIGHT: soft, even, wrapping daylight through the glass all around - a bright creamy key from " +
-    "the windows, gentle bounce off the pale headliner, glittering pinpoints wherever fabric or " +
-    "jewellery catches it.\n" +
-    "GRADE: warm and creamy with sparkle. Caramel leather, ivory headliner, soft daylight skin, " +
-    "deep glinting darks in the clothing. Gentle contrast, luxurious calm - a quiet superstar " +
-    "moment between takes." },
 };
 //
 //   "restage"   (default) — DON'T regenerate the person. Keep their exact face,
@@ -846,7 +603,7 @@ export const config = {
   api: { bodyParser: { sizeLimit: "10mb" } }
 };
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -886,6 +643,7 @@ export default async function handler(req, res) {
       ? body.stylePhoto : null;
 
     // ── Basic validation ──
+    if (body.preset && !LOOK[body.preset]) return res.status(400).json({ error: "That look is no longer available. Please choose another." });
     if (!consent)       return res.status(400).json({ error: "Please confirm these are photos of you before continuing." });
     if (!photos.length) return res.status(400).json({ error: "Upload at least one clear photo of your face." });
 
@@ -906,24 +664,19 @@ export default async function handler(req, res) {
     const key = (process.env.GEMINI_API_KEY || "").trim();
     if (!key) return res.status(500).json({ error: "Image service is not configured." });
 
-    // ── GUARD 1: the words ──
-    const badWord = promptIsBlocked(scene);
-    if (badWord) {
-      return res.status(400).json({ error: "That scene isn't allowed. Fake It is for ordinary photos of yourself — no explicit, sexual, or impersonation content." });
-    }
-
     // ── GUARD 2: the picture. Runs BEFORE we charge anybody. ──
     const safe = await photoIsSafe(key, photos);
-    if (!safe.ok) return res.status(400).json({ error: safe.reason });
+    if (!safe.ok) return res.status(400).json({ error: safe.reason, blocked: safe.blocked === true });
 
     // The style reference is a user upload too — it gets checked as well.
     if (stylePhoto) {
       const safeStyle = await photoIsSafe(key, [stylePhoto]);
       if (!safeStyle.ok) {
         return res.status(400).json({
+          blocked: safeStyle.blocked === true,
           error: safeStyle.reason.indexOf("under 18") > -1
             ? "That style reference appears to show a minor and can't be used."
-            : "That style reference can't be used. Try a different one."
+            : safeStyle.blocked ? safeStyle.reason : "That style reference can't be used. Try a different one with a clear person in it."
         });
       }
     }
@@ -979,9 +732,18 @@ export default async function handler(req, res) {
     }
 
     const image = "data:" + img.inlineData.mimeType + ";base64," + img.inlineData.data;
+    // Look at the finished picture before the member sees it.
+    const seen = await checkResult(image);
+    if (seen.ok !== true) {
+      await refund(userId, cost, "refund:safety");
+      return res.status(seen.ok === false ? 400 : 503).json({ error: seen.ok === false ? MESSAGES.output : "We couldn't run the safety check on that picture. Your credits were refunded. Please try again.", blocked: seen.ok === false, category: seen.category });
+    }
     return res.status(200).json({ image, balance: paid.balance });
 
   } catch (e) {
     return res.status(500).json({ error: "Server error: " + (e && e.message ? e.message : "unknown") });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "fakeit-restage", person: true, text: ["scene"] });

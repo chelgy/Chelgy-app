@@ -1,12 +1,13 @@
 // api/portfolio.js — admin add/delete of portfolio items (sales team example work).
 // Reps read portfolio_items directly (public RLS). Writes go through here with the
-// service role, gated by the admin password. Set ADMIN_PASSWORD in Vercel to override.
+// service role, gated by the caller being signed in as an admin.
 //
-// Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_PASSWORD (optional)
+// Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+
+import { requireAdmin } from "./_lib/safety.js";
 
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
 const SB_SVC  = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-const ADMIN_PW = (process.env.ADMIN_PASSWORD || "chelochelo1");
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -21,8 +22,8 @@ export default async function handler(req, res) {
       return res.status(200).json({ items: Array.isArray(rows) ? rows : [] });
     }
 
-    // writes require the admin password
-    if ((body.password || "") !== ADMIN_PW) return res.status(401).json({ error: "Not authorized." });
+    // writes require the caller being signed in as an admin.
+    if (!(await requireAdmin(req, res))) return;
 
     if (body.action === "add") {
       if (!body.url) return res.status(400).json({ error: "Missing url." });

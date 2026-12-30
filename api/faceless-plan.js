@@ -29,6 +29,7 @@
 //
 // Env: OPENAI_API_KEY, FACELESS_MODEL (optional), SUPABASE_URL, SUPABASE_ANON_KEY
 
+import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 300;
 
 const SB_URL  = (process.env.SUPABASE_URL || "").trim();
@@ -508,7 +509,7 @@ function parseJson(text) {
 
 // ── handler ─────────────────────────────────────────────────────────────────
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
   // DECLARED OUTSIDE THE TRY, because the catch reads it.
@@ -717,3 +718,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Something went wrong: " + msg });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "faceless-plan", level: "writing", text: ["topic", "tone", "look", "script"] });

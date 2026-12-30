@@ -1,7 +1,8 @@
 // Chelgy back room — keeps your Anthropic API key private.
 // The key lives in Vercel's settings as ANTHROPIC_API_KEY, never in your public code.
 // Now supports an optional reference image so Claude can SEE a photo and write from it.
-export default async function handler(req, res) {
+import { withSafety } from "./_lib/safety.js";
+async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
@@ -67,3 +68,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: (e && e.message) || "Server error" });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "claude", level: "writing", text: ["prompt"] });

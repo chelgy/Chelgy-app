@@ -15,11 +15,11 @@
 //   SUPABASE_URL, SUPABASE_ANON_KEY, STRIPE_SECRET_KEY
 
 const PACKS = {
-  starter: { credits: 33000,  amount: 3000,  name: "Starter Pack — 33,000 credits" },
-  creator: { credits: 70000,  amount: 5900,  name: "Creator Pack — 70,000 credits" },
-  pro:     { credits: 150000, amount: 11900, name: "Pro Pack — 150,000 credits" },
-  studio:  { credits: 400000, amount: 29900, name: "Studio Pack — 400,000 credits" },
-  agency:  { credits: 850000, amount: 59900, name: "Agency Pack — 850,000 credits" },
+  starter: { credits: 33000,  amount: 2999,  name: "Starter Pack — 33,000 credits" },
+  creator: { credits: 70000,  amount: 5999,  name: "Creator Pack — 70,000 credits" },
+  pro:     { credits: 150000, amount: 11999, name: "Pro Pack — 150,000 credits" },
+  studio:  { credits: 400000, amount: 29999, name: "Studio Pack — 400,000 credits" },
+  agency:  { credits: 850000, amount: 59999, name: "Agency Pack — 850,000 credits" },
 };
 
 export default async function handler(req, res) {

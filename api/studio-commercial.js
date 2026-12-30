@@ -28,6 +28,7 @@
 //
 // Env: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY
 
+import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 120;
 
 const SB_URL = (process.env.SUPABASE_URL || "").trim();
@@ -130,7 +131,7 @@ function planClipLengths(totalSec) {
   return out.map(s => Math.max(4, Math.min(15, s)));
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
     const body = req.body || {};
@@ -305,3 +306,6 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: (e && e.message) || "Something went wrong planning the commercial." });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "studio-commercial", level: "writing", text: ["brief", "brand", "look", "product", "revise"] });

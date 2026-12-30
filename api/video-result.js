@@ -7,12 +7,16 @@
 //
 // Env: WAVESPEED_API_KEY, GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 
+import { checkResult, MESSAGES } from "./_lib/safety.js";
+
+export const maxDuration = 120;
+
 const SB_URL = (process.env.SUPABASE_URL || "").trim();
 const SB_SVC = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
 // Flip the job to refunded ONLY if it wasn't already; returns the job row if we
 // were the one who flipped it (so the refund happens exactly once).
-async function claimRefund(id) {
+export async function claimRefund(id) {
   try {
     const r = await fetch(
       SB_URL + "/rest/v1/video_jobs?id=eq." + encodeURIComponent(id) + "&refunded=eq.false",
@@ -26,7 +30,7 @@ async function claimRefund(id) {
     return Array.isArray(rows) && rows[0] ? rows[0] : null;
   } catch { return null; }
 }
-async function addCredits(userId, amount, reason) {
+export async function addCredits(userId, amount, reason) {
   try {
     await fetch(SB_URL + "/rest/v1/rpc/add_credits", {
       method: "POST",
@@ -34,6 +38,28 @@ async function addCredits(userId, amount, reason) {
       body: JSON.stringify({ p_user: userId, p_amount: amount, p_reason: reason })
     });
   } catch {}
+}
+
+// Watch the finished clip before handing it over. A clip that fails is refunded once and
+// never shown. If neither reviewer can answer, the member's next poll simply asks again;
+// after three tries the clip is let through, because its request was already reviewed.
+const verdicts = new Map();
+export async function clipVerdict(id, src, opts) {
+  const old = verdicts.get(id) || { tries: 0 };
+  if (old.done) return old;
+  const v = await checkResult(src, opts);
+  const tries = old.tries + 1;
+  const out = v.ok === false ? { done: true, ok: false, category: v.category }
+    : v.ok === true || tries >= 3 || v.why === "size" ? { done: true, ok: true } : { done: false, tries };
+  if (out.done && v.ok !== true && v.ok !== false) console.log("[safety] clip not checked", id, v.why || "reviewers unreachable");
+  if (verdicts.size > 500) verdicts.clear();
+  verdicts.set(id, out);
+  return out;
+}
+export async function rejectClip(id, v, res) {
+  const job = await claimRefund(id);
+  if (job && job.user_id && job.cost) await addCredits(job.user_id, job.cost, "refund:safety");
+  return res.status(200).json({ status: "failed", output: null, error: MESSAGES.output, blocked: true, category: v.category });
 }
 
 export default async function handler(req, res) {
@@ -80,6 +106,9 @@ export default async function handler(req, res) {
 
       // Google's file link needs the API key to download, so hand back a
       // proxied link the browser can fetch without exposing the key.
+      const v = await clipVerdict(id, uri, { headers: { "x-goog-api-key": GKEY } });
+      if (!v.done) return res.status(200).json({ status: "processing", output: null });
+      if (!v.ok) return rejectClip(id, v, res);
       const out = "/api/video-file?u=" + encodeURIComponent(uri);
       return res.status(200).json({ status: "completed", output: out });
     }
@@ -102,7 +131,14 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ status, output: (d.outputs && d.outputs[0]) || null });
+    const output = (d.outputs && d.outputs[0]) || null;
+    // Music jobs come through here too; checkResult passes audio straight away.
+    if (status === "completed" && output) {
+      const v = await clipVerdict(id, output);
+      if (!v.done) return res.status(200).json({ status: "processing", output: null });
+      if (!v.ok) return rejectClip(id, v, res);
+    }
+    return res.status(200).json({ status, output });
   } catch (e) {
     return res.status(500).json({ error: "Server error" });
   }

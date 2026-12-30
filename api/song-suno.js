@@ -27,6 +27,7 @@
 //
 // Env: UNIFICALLY_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY
 
+import { withSafety } from "./_lib/safety.js";
 export const maxDuration = 300;
 
 const UNI = "https://api.unifically.com/v1";
@@ -103,7 +104,7 @@ function collectAudio(output) {
   return urls;
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   if (!KEY) return res.status(500).json({ error: "Suno production isn't configured yet." });
 
@@ -187,3 +188,6 @@ export default async function handler(req, res) {
     return res.status(502).json({ error: String((e && e.message) || e) });
   }
 }
+
+// Every request is checked before anything is made or charged. Rules: api/_lib/safety.js
+export default withSafety(handler, { tool: "song-suno", level: "writing", text: ["style", "prompt", "title"] });

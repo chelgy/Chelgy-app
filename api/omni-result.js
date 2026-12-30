@@ -4,6 +4,10 @@
 // Shape mirrors /api/video-result so the frontend's pollVideo can reuse it.
 // Env: GEMINI_API_KEY
 
+import { clipVerdict, rejectClip } from "./video-result.js";
+
+export const maxDuration = 120;
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   try {
@@ -22,6 +26,10 @@ export default async function handler(req, res) {
 
     const state = (data && (data.state || data.status) || "").toString().toUpperCase();
     if (state === "ACTIVE") {
+      const jobId = "omni:" + id;
+      const v = await clipVerdict(jobId, "https://generativelanguage.googleapis.com/v1beta/files/" + encodeURIComponent(id) + ":download?alt=media", { headers: { "x-goog-api-key": GKEY } });
+      if (!v.done) return res.status(200).json({ status: "processing" });
+      if (!v.ok) return rejectClip(jobId, v, res);
       return res.status(200).json({ status: "completed", output: "/api/omni-download?f=" + encodeURIComponent(id) });
     }
     if (state === "FAILED") return res.status(200).json({ status: "failed" });

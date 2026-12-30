@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext, Fragment } from "react";
 import * as IAP from "./iap";
+import { openReport } from "./safetyGate.js"; // also puts the safety gate on every AI request
 
 // True only inside the native app (iOS now, Mac later); false on the web (chelgy.app).
 // Used to swap Stripe checkout for Apple's In-App Purchase where required.
@@ -719,13 +720,16 @@ async function deleteLibraryItem(id){
   }catch(e){ return false; }
 }
 
+// Admin requests carry the admin's own login. The server checks it against members.is_admin.
+async function adminHeaders(){ const t=await freshToken(); return { "Content-Type":"application/json", ...(t?{Authorization:"Bearer "+t}:{}) }; }
+
 // Admin-only: read help requests through a private server function (keeps user emails non-public)
 async function fetchHelpRequests() {
   try {
     const r = await fetch("/api/help-list", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: ADMIN_PASSWORD })
+      headers: await adminHeaders(),
+      body: "{}"
     });
     const d = await r.json().catch(()=>({}));
     return (d && d.requests) ? d.requests : [];
@@ -1781,7 +1785,6 @@ function applyTheme(dark){
 // ON that fill flips to B.inkBlock — which is dark in BOTH themes. B.creamText
 // would NOT do: it inverts to #efe9df in dark mode, giving 1.1:1 on this fill.
 const GOLD = "#F2EFE9";
-const STRIPE_PAYMENT_LINK = "https://buy.stripe.com/dRm00i1Qg2eXectewKdEs00";
 // Demo accounts: these emails get full access automatically (no payment), and the
 // AI treats them as an independent marketer. Create them once via normal signup.
 // "appreview@chelgy.app" = for Apple App Review; "demo@chelgy.app" = for client walkthroughs.
@@ -2271,7 +2274,7 @@ const SLIDES = [
   {bg:"#111111",eyebrow:"KNOWLEDGE LIBRARY",headline:"Every marketing strategy. All in one place.",sub:"40+ deep-dive strategies covering SEO, email, content, paid ads, social, branding, AI, and funnels. Updated every week.",items:["SEO & Local Search","Email Marketing","Paid Ads — Meta, Google, TikTok","Brand Strategy","AI-Powered Marketing"],isFinal:false},
   {bg:"#000000",eyebrow:"AI TOOLS SUITE",headline:"17 AI tools. Included.",sub:"Use them to build your entire business and automate your marketing — content, images, product & UGC studios, videos, ad campaigns, client invoicing, and a full business launch, all powered by AI.",items:["AI Content Writer","AI Image Creator","Product Studio","UGC Studio","AI Video Studio","Business Manager","Ad Campaign Builder","Business Builder"],isFinal:false},
   {bg:"#111111",eyebrow:"YOUR AI COACH",headline:"Like having a business coach in your pocket.",sub:"Chelgy learns your business, builds your roadmap, and hands you the highest-impact task to do each day.",items:["A personalized business plan","Your step-by-step roadmap","Daily high-impact tasks","A full audit of your business","Your own 24/7 AI Advisor"],isFinal:false},
-  {bg:"#000000",eyebrow:"ONE MEMBERSHIP",headline:"Everything. $100 a month.",sub:"No upsells. No paywalled tiers. Start free and explore before you commit.",items:null,isFinal:true},
+  {bg:"#000000",eyebrow:"ONE MEMBERSHIP",headline:"Everything. $99.99 a month.",sub:"No upsells. No paywalled tiers. Start free and explore before you commit.",items:null,isFinal:true},
 ];
 
 function MarketerIntakeFlow({ name, onComplete, onSkip }) {
@@ -2439,7 +2442,7 @@ function AppleSubscriptionTerms({ light }) {
   const link = {color:c,textDecoration:"underline",display:"inline-block",padding:"8px 6px"};
   return (
     <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:c,textAlign:"center",lineHeight:1.6,marginTop:10}}>
-      Chelgy Membership Monthly is $100 per month. It renews automatically every month until you cancel. Payment is charged to your Apple Account. Cancel at least 24 hours before the renewal date in your Apple Account settings.
+      Chelgy Membership Monthly is $99.99 per month. It renews automatically every month until you cancel. Payment is charged to your Apple Account. Cancel at least 24 hours before the renewal date in your Apple Account settings.
       <div>
         <a href={APPLE_EULA_URL} target="_blank" rel="noopener noreferrer" style={link}>Terms of Use (EULA)</a>
         <a href="https://chelgy.app/privacy" target="_blank" rel="noopener noreferrer" style={link}>Privacy Policy</a>
@@ -2456,7 +2459,7 @@ function Paywall({ onClose, onSubscribe, onRestore }) {
         <button onClick={onClose} style={{position:"absolute",top:16,right:16,background:"none",border:"none",cursor:"pointer",color:B.mid}}><Icons.X /></button>
         <div style={{width:32,height:1,background:B.gold,marginBottom:20}} />
         <h2 style={{fontSize:22,fontWeight:400,fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",margin:"0 0 10px"}}>Unlock Full Membership</h2>
-        <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.mid,lineHeight:1.75,margin:"0 0 22px",letterSpacing:"0.01em"}}>Subscribe for $100/month to unlock everything — all strategies, all 17 AI tools, the full community, and your AI Advisor.</p>
+        <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.mid,lineHeight:1.75,margin:"0 0 22px",letterSpacing:"0.01em"}}>Subscribe for $99.99/month to unlock everything — all strategies, all 17 AI tools, the full community, and your AI Advisor.</p>
         <div style={{borderTop:"1px solid "+B.stone,borderBottom:"1px solid "+B.stone,padding:"16px 0",marginBottom:22}}>
           {["40+ full marketing strategies","17 AI tools — content, images, video and more","Chelgy AI Advisor — unlimited questions","Full community access","The Chelgy Edit blog and member events"].map((item,i)=>(
             <div key={i} style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.charcoal,padding:"5px 0",display:"flex",gap:12,letterSpacing:"0.02em"}}>
@@ -2464,7 +2467,7 @@ function Paywall({ onClose, onSubscribe, onRestore }) {
             </div>
           ))}
         </div>
-        <button onClick={onSubscribe} style={{width:"100%",background:B.inkBlock,color:"#fff",border:"none",padding:"14px",fontSize:12,letterSpacing:"0.18em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",marginBottom:10}}>SUBSCRIBE — $100/MONTH</button>
+        <button onClick={onSubscribe} style={{width:"100%",background:B.inkBlock,color:"#fff",border:"none",padding:"14px",fontSize:12,letterSpacing:"0.18em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",marginBottom:10}}>SUBSCRIBE — $99.99/MONTH</button>
         <button onClick={onClose} style={{width:"100%",background:"none",border:"none",padding:"11px",fontSize:12,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",color:B.mid,cursor:"pointer"}}>MAYBE LATER</button>
         {IS_NATIVE&&onRestore&&<button onClick={onRestore} style={{width:"100%",background:"none",border:"none",padding:"4px 11px 0",fontSize:10,letterSpacing:"0.08em",fontFamily:"Jost,Helvetica,Arial,sans-serif",color:B.mid,cursor:"pointer",textDecoration:"underline"}}>Restore purchases</button>}
         <AppleSubscriptionTerms />
@@ -4053,11 +4056,9 @@ const CG_LOOKS = [
   ]},
   { group:"Houses & interiors", items:[
     { id:"palmsprings",   label:"Palm Springs" },
-    { id:"timberdeck",    label:"Timber Deck" },
     { id:"woodroom",      label:"Wood Room" },
     { id:"darkstudio",    label:"Dark Studio" },
     { id:"mirrormaze",    label:"Mirror Maze" },
-    { id:"gildedbath",    label:"Gilded Bath" },
   ]},
   { group:"Street", items:[
     { id:"street",        label:"Street Blur" },
@@ -4072,155 +4073,6 @@ const CG_LOOKS = [
    HIGH FASHION — pick an editorial look, get dropped into it.
    Runs on /api/fakeit-restage with mode:"editorial".
    ═══════════════════════════════════════════════════════════════════════════ */
-// Grouped, names-only — same pattern as the High Fashion looks.
-const CG_BEAUTY = [
-  { group:"Water", items:[
-    { id:"b_oceanface",  label:"Ocean Surface" },
-    { id:"b_splash",     label:"Through Water" },
-    { id:"b_lakeboat",   label:"Dark Lake" },
-  ]},
-  { group:"Sun & sand", items:[
-    { id:"b_goldensand", label:"Gilded Sand" },
-    { id:"b_whitebeach", label:"White Haze Beach" },
-    { id:"b_bluedusk",   label:"Blue Dusk" },
-    { id:"b_sunvisor",   label:"White Wall Sun" },
-  ]},
-  { group:"Hard light", items:[
-    { id:"b_shadowplay", label:"Shadow Play" },
-    { id:"b_citypower",  label:"City Power" },
-  ]},
-  { group:"Machines", items:[
-    { id:"b_rivadeck",   label:"Riva Deck" },
-    { id:"b_backseat",   label:"Back Seat" },
-    { id:"b_carwindow",  label:"Vintage Interior" },
-    { id:"b_cockpit",    label:"Cockpit" },
-    { id:"b_helipad",    label:"Helipad" },
-    { id:"b_creamcabin", label:"Cream Cabin" },
-  ]},
-  { group:"Studio", items:[
-    { id:"b_bronze",     label:"Bronze Sculpt" },
-  ]},
-];
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   BEAUTY — close-up body-and-face looks. Same twin engine and same
-   mode:"editorial" path as High Fashion; only the preset list differs.
-   The framing (close-up vs half vs full body) is baked into each look.
-   ═══════════════════════════════════════════════════════════════════════════ */
-function Beauty({ credits=0, onBalance=()=>{}, onToolUse=()=>{}, onBuyCredits=()=>{} }){
-  const [photo,setPhoto]     = useState(null);
-  const [look,setLook]       = useState("b_goldensand");
-  const [extra,setExtra]     = useState("");
-  const [aspect,setAspect]   = useState("4:5");
-  const [quality,setQuality] = useState("standard");
-  const [consent,setConsent] = useState(false);
-  const [busy,setBusy]       = useState(false);
-  const [err,setErr]         = useState("");
-  const [image,setImage]     = useState(null);
-  const [gallery,setGallery] = useState([]);
-
-  const COST = quality==="high" ? CREDIT_COSTS.restageHigh : CREDIT_COSTS.restageStd;
-
-  async function pick(e){
-    const f = (e.target.files||[])[0];
-    e.target.value = "";
-    if(!f) return;
-    setErr(""); setBusy(true);
-    try{ setPhoto(await cgShrinkPhoto(f)); }
-    catch{ setErr("That photo couldn't be read. Try a JPG or PNG."); }
-    setBusy(false);
-  }
-
-  async function generate(){
-    setErr(""); setImage(null);
-    if(!consent){ setErr("Please confirm this is a photo of you."); return; }
-    if(!photo){ setErr("Upload a clear photo of yourself."); return; }
-    if(Number(credits) < COST){ setErr("This costs "+COST.toLocaleString()+" credits. You have "+Number(credits).toLocaleString()+"."); onBuyCredits(); return; }
-    setBusy(true);
-    try{
-      const tok = await freshToken();
-      const r = await fetch("/api/fakeit-restage", {
-        method:"POST",
-        headers:{ "Content-Type":"application/json", Authorization:"Bearer "+tok },
-        body: JSON.stringify({
-          mode:"editorial", preset:look, consent:true,
-          scene: extra.trim(), aspectRatio:aspect, quality,
-          photos:[{ mimeType:photo.mimeType, data:photo.data }],
-        }),
-      });
-      const d = await cgReadJson(r);
-      setImage(d.image);
-      setGallery(g=>[d.image,...g].slice(0,24));
-      if(typeof d.balance==="number") onBalance(d.balance);
-      track("tool_used",{tool:"beauty",look,quality}); onToolUse("beauty", COST);
-    }catch(e){ setErr((e&&e.message)||"Something went wrong."); }
-    setBusy(false);
-  }
-
-  return (
-    <div style={{maxWidth:760,margin:"0 auto"}}>
-      <h3 style={{fontFamily:"serif",fontSize:24,margin:"0 0 6px"}}>Beauty</h3>
-      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.mid,lineHeight:1.6,margin:"0 0 18px"}}>
-        Close on you — skin, light and one gorgeous setting. From tight beauty portraits to full-body statements, each look carries its own framing, lighting and color.
-      </p>
-
-      <input type="file" accept="image/*" onChange={pick} style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,marginBottom:10,display:"block"}} />
-      {photo && (
-        <div style={{marginBottom:16,position:"relative",display:"inline-block"}}>
-          <img src={photo.preview} alt="" style={{width:90,height:114,objectFit:"cover",border:"1px solid "+B.stone}} />
-          <button onClick={()=>setPhoto(null)} style={{position:"absolute",top:-7,right:-7,width:20,height:20,borderRadius:"50%",border:"none",background:B.inkBlock,color:"#fff",fontSize:12,lineHeight:1,cursor:"pointer"}}>×</button>
-        </div>
-      )}
-
-      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"16px 0 8px"}}>Pick a look</p>
-      <CgLookPicker groups={CG_BEAUTY} value={look} onChange={setLook} />
-      <div style={{height:6}} />
-
-      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 6px"}}>Anything to add? (optional)</p>
-      <input value={extra} onChange={e=>setExtra(e.target.value)} placeholder="hair slicked back, gold hoops"
-        style={{width:"100%",padding:11,border:"1px solid "+B.stone,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,marginBottom:6,boxSizing:"border-box"}} />
-      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid,margin:"0 0 18px"}}>The framing, light and color come from the look. Your face, outfit and body come from your photo.</p>
-
-      <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 6px"}}>Shape</p>
-      <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
-        {[["4:5","Portrait"],["1:1","Square"],["9:16","Story"],["16:9","Wide"]].map(([v,l])=>(
-          <button key={v} onClick={()=>setAspect(v)} style={{padding:"9px 18px",border:"1px solid "+(aspect===v?B.charcoal:B.stone),background:aspect===v?B.inkBlock:B.white,color:aspect===v?B.inkText:B.charcoal,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,cursor:"pointer"}}>{l}</button>
-        ))}
-      </div>
-
-      <label style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:18,cursor:"pointer"}}>
-        <input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} style={{marginTop:3}} />
-        <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.charcoal,lineHeight:1.6}}>
-          This is a photo of <strong>me</strong>, I'm over 18, and I consent to AI-generated images of my likeness. I won't upload photos of anyone else.
-        </span>
-      </label>
-
-      {err && <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#B00",marginBottom:12}}>{err}</p>}
-
-      <Btn dark full disabled={busy} onClick={generate}>
-        {busy ? "SHOOTING…" : "SHOOT IT · "+COST.toLocaleString()+" CREDITS"}
-      </Btn>
-      {busy && <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid,marginTop:10,textAlign:"center"}}>Usually 10 to 25 seconds.</p>}
-
-      {image && (
-        <div style={{marginTop:26,textAlign:"center"}}>
-          <img src={image} alt="" style={{maxWidth:"100%",border:"1px solid "+B.stone}} />
-          <button onClick={()=>downloadPic(image,"chelgy-beauty.jpg")} style={{display:"inline-block",marginTop:10,fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,letterSpacing:"0.1em",fontWeight:700,color:B.charcoal,background:"none",border:"none",padding:0,cursor:"pointer"}}>DOWNLOAD ↓</button>
-        </div>
-      )}
-      {gallery.length>1 && (
-        <div style={{marginTop:26}}>
-          <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:B.charcoal,margin:"0 0 8px"}}>This session</p>
-          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {gallery.map((g,i)=>(<img key={i} src={g} alt="" onClick={()=>setImage(g)} style={{width:76,height:96,objectFit:"cover",border:"1px solid "+B.stone,cursor:"pointer"}} />))}
-          </div>
-          <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid,margin:"8px 0 0"}}>Download anything you want to keep — this clears when you refresh.</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function HighFashion({ credits=0, onBalance=()=>{}, onToolUse=()=>{}, onBuyCredits=()=>{} }){
   const [photo,setPhoto]     = useState(null);
   const [look,setLook]       = useState("capri");
@@ -5077,34 +4929,15 @@ const CG_ALL_LOOKS = [
     { id:"sandstone", label:"Sandstone" }, { id:"whitesandstone", label:"White Sandstone" },
   ]},
   { group:"Houses & interiors", items:[
-    { id:"palmsprings", label:"Palm Springs" }, { id:"timberdeck", label:"Timber Deck" },
+    { id:"palmsprings", label:"Palm Springs" },
     { id:"woodroom", label:"Wood Room" }, { id:"darkstudio", label:"Dark Studio" },
-    { id:"mirrormaze", label:"Mirror Maze" }, { id:"gildedbath", label:"Gilded Bath" },
+    { id:"mirrormaze", label:"Mirror Maze" },
   ]},
   { group:"Street", items:[
     { id:"street", label:"Street Blur" }, { id:"marblestreet", label:"Marble Street" },
   ]},
   { group:"City & machines", items:[
     { id:"privatejet", label:"Private Jet" },
-  ]},
-  { group:"Beauty · water", items:[
-    { id:"b_oceanface", label:"Ocean Surface" }, { id:"b_splash", label:"Through Water" },
-    { id:"b_lakeboat", label:"Dark Lake" },
-  ]},
-  { group:"Beauty · sun & sand", items:[
-    { id:"b_goldensand", label:"Gilded Sand" }, { id:"b_whitebeach", label:"White Haze Beach" },
-    { id:"b_bluedusk", label:"Blue Dusk" }, { id:"b_sunvisor", label:"White Wall Sun" },
-  ]},
-  { group:"Beauty · hard light", items:[
-    { id:"b_shadowplay", label:"Shadow Play" }, { id:"b_citypower", label:"City Power" },
-  ]},
-  { group:"Beauty · machines", items:[
-    { id:"b_rivadeck", label:"Riva Deck" }, { id:"b_backseat", label:"Back Seat" },
-    { id:"b_carwindow", label:"Vintage Interior" }, { id:"b_cockpit", label:"Cockpit" },
-    { id:"b_helipad", label:"Helipad" }, { id:"b_creamcabin", label:"Cream Cabin" },
-  ]},
-  { group:"Beauty · studio", items:[
-    { id:"b_bronze", label:"Bronze Sculpt" },
   ]},
 ];
 
@@ -13686,6 +13519,7 @@ function ToolsPage({ tool, onBack, onGoTool=()=>{}, credits=9999, useCredits=()=
         </button>
         {!locked&&(
         <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <button onClick={()=>openReport({kind:"ai",tool},freshToken)} style={{background:"none",border:"none",padding:"8px 4px",cursor:"pointer",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid,textDecoration:"underline"}}>Report a result</button>
           <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:B.mid,letterSpacing:"0.06em"}}>{credits.toLocaleString()} credits</span>
           <button onClick={onBuyCredits} style={{background:B.white,border:"1px solid "+B.stone,padding:"4px 12px",fontSize:9,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",color:B.goldDark}}>TOP UP</button>
         </div>
@@ -14259,7 +14093,6 @@ function ToolsPage({ tool, onBack, onGoTool=()=>{}, credits=9999, useCredits=()=
       {tool==="musicvideo"&&<MusicVideoStudio useCredits={useCredits} credits={credits} onBalance={onBalance} onToolUse={onToolUse} user={user} onBuyCredits={onBuyCredits} lutMedia={lutMedia} />}
       {tool==="thumbnail"&&<ThumbnailStudio useCredits={useCredits} credits={credits} onBalance={onBalance} onToolUse={onToolUse} user={user} onBuyCredits={onBuyCredits} prefill={prefill} onPrefillDone={onPrefillDone} />}
       {tool==="highfashion"&&<HighFashion credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
-      {tool==="beauty"&&<Beauty credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="stylematch"&&<StyleMatch credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="backdrop"&&<Backdrop credits={credits} onBalance={onBalance} onToolUse={onToolUse} onBuyCredits={onBuyCredits} />}
       {tool==="filmroom"&&<FilmRoom />}
@@ -14495,6 +14328,13 @@ function CreditShop({ onClose, currentCredits, onPurchase, onBalance }) {
     agency:  "com.chelgy.app.credits.agency2",
   };
 
+  // On iPhone the App Store is the authority on price, currency included. Until it answers
+  // (or on the web) the listed price shows.
+  const [storePrices,setStorePrices]=useState({});
+  useEffect(()=>{ if(!IS_NATIVE) return; let on=true;
+    Promise.resolve(IAP.getPackages()).then(ps=>{ if(!on||!Array.isArray(ps)) return; const m={}; ps.forEach(p=>{ const v=p&&((p.pkg&&p.pkg.product&&p.pkg.product.priceString)||p.priceString); if(v&&p.productId) m[p.productId]=v; }); setStorePrices(m); }).catch(()=>{});
+    return ()=>{ on=false; }; },[]);
+
   // Native (iOS/Mac): buy the pack through Apple. Credits are granted server-side
   // by the RevenueCat webhook, so afterwards we poll the server for the real balance.
   async function buyPackApple(pack) {
@@ -14578,7 +14418,7 @@ function CreditShop({ onClose, currentCredits, onPurchase, onBalance }) {
                   <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:18,color:B.gold}}>{pack.credits.toLocaleString()} credits</div>
                 </div>
                 <div style={{textAlign:"right"}}>
-                  <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:22,fontWeight:400}}>${pack.price}</div>
+                  <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:22,fontWeight:400}}>{storePrices[APPLE_PACK_IDS[pack.id]]||("$"+pack.price)}</div>
                   <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,color:B.mid,letterSpacing:"0.04em"}}>one time</div>
                 </div>
               </div>
@@ -14630,7 +14470,6 @@ function ReviewPrompt({ onClose, onReview }) {
 // ─── MAIN APP — VOGUE LAYOUT ──────────────────────────────────────────────────
 
 // ─── ADMIN PANEL ──────────────────────────────────────────────────────────────
-const ADMIN_PASSWORD = "chelochelo1";
 
 // ─── CREDIT SYSTEM ────────────────────────────────────────────────────────────
 // B-roll stills are now a per-edit customer choice (the `useBroll` toggle in the
@@ -14788,11 +14627,11 @@ function seedanceRate(q){
 const SEEDANCE_TIERS = [["seedance480","480p"],["seedance720","720p"],["seedance1080","1080p"],["seedance4k","4K"]];
 
 const CREDIT_PACKS = [
-  { id:"starter", name:"Starter Pack", credits:33000,  price:30,  description:"~275 images or 66 standard videos. Premium 4K & cinematic clips use more.", popular:false },
-  { id:"creator", name:"Creator Pack", credits:70000,  price:59,  description:"~580 images or 140 standard videos. Best value for regular creators.", popular:true },
-  { id:"pro",     name:"Pro Pack",     credits:150000, price:119, description:"~1,250 images or 300 standard videos. For high-volume marketing.", popular:false },
-  { id:"studio",  name:"Studio Pack",  credits:400000, price:299, description:"~3,300 images or 800 standard videos. For agencies & teams.", popular:false },
-  { id:"agency",  name:"Agency Pack",  credits:850000, price:599, description:"~7,000 images or 1,700 standard videos. Maximum value per credit.", popular:false },
+  { id:"starter", name:"Starter Pack", credits:33000,  price:29.99,  description:"~275 images or 66 standard videos. Premium 4K & cinematic clips use more.", popular:false },
+  { id:"creator", name:"Creator Pack", credits:70000,  price:59.99,  description:"~580 images or 140 standard videos. Best value for regular creators.", popular:true },
+  { id:"pro",     name:"Pro Pack",     credits:150000, price:119.99, description:"~1,250 images or 300 standard videos. For high-volume marketing.", popular:false },
+  { id:"studio",  name:"Studio Pack",  credits:400000, price:299.99, description:"~3,300 images or 800 standard videos. For agencies & teams.", popular:false },
+  { id:"agency",  name:"Agency Pack",  credits:850000, price:599.99, description:"~7,000 images or 1,700 standard videos. Maximum value per credit.", popular:false },
 ];
 
 // Welcome credits for new members — enough to try a cinematic Veo clip (or a 4K short)
@@ -14917,7 +14756,7 @@ const CATEGORIES = [
      restoring this block means pointing it back at cat_fakeit.
   { id:"cat_fakeit", title:"Fake It", icon:"Sparkles", blurb:"Put yourself anywhere. Upload a photo of your face, describe a place — the Amalfi Coast, a Paris café, a rooftop in Tokyo — and get a real-looking photo of you there, or bring any shot to life as a short video. Any outfit, any light. No training, no waiting. It's really you, and you never left the house.",
     tabs:[ {label:"Fake It",tool:"backdrop"}, {label:"Style Match",tool:"stylematch"}, {label:"Film Room",tool:"filmroom"}, {label:"Video Edit",tool:"videoedit"},
-           ...(FAKEIT_PRESETS_ENABLED ? [{label:"Presets",tool:"restage"}, {label:"High Fashion",tool:"highfashion"}, {label:"Beauty",tool:"beauty"}] : []) ] },
+           ...(FAKEIT_PRESETS_ENABLED ? [{label:"Presets",tool:"restage"}, {label:"High Fashion",tool:"highfashion"}] : []) ] },
      ======================================================================= */
   { id:"cat_photo", title:"Photo & Design", icon:"Image", blurb:"Every visual your business needs, made to order. Studio-grade product shots, logos, flyers, social graphics and banners — described in a sentence, finished in seconds, no designer and no photoshoot.",
     tabs:[ {label:"AI Photos",tool:"images"}, {label:"Fake It",tool:"backdrop",groupTitle:"Fake It Studio",groupBlurb:"Put yourself anywhere \u2014 same face, same pose, same outfit, a different world behind you. Match the look of a photo you like, or bring a shot to life as video.",sub:[ {label:"Fake It",tool:"backdrop"}, {label:"Style Match",tool:"stylematch"}, {label:"Video Edit",tool:"videoedit"} ]}, {label:"Film Room",tool:"filmroom"} ] },
@@ -15004,32 +14843,11 @@ const DISCOUNT_CODES = {
 function getDiscountedPrice(code) {
   const d = DISCOUNT_CODES[code.toUpperCase()];
   if (!d) return null;
-  const original = 100;
-  const price = d.discount === 100 ? 0 : Math.round(original * (1 - d.discount/100));
+  const original = 99.99;
+  const price = d.discount === 100 ? 0 : Number((original * (1 - d.discount/100)).toFixed(2));
   return { ...d, price };
 }
 
-function AdminLogin({ onLogin }) {
-  const [pw, setPw] = useState("");
-  const [err, setErr] = useState(false);
-  function tryLogin() {
-    if (pw === ADMIN_PASSWORD) { onLogin(); }
-    else { setErr(true); setTimeout(()=>setErr(false), 2000); }
-  }
-  return (
-    <div style={{position:"fixed",inset:0,background:"#000",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",zIndex:9999}}>
-      <img src={LOGO_B64} alt="Chelgy" style={{height:32,objectFit:"contain",filter:"invert(1)",marginBottom:48,display:"block"}} />
-      <div style={{width:"100%",maxWidth:360,padding:"0 28px",boxSizing:"border-box"}}>
-        <div style={{width:24,height:1,background:"rgba(255,255,255,0.4)",marginBottom:20}} />
-        <h2 style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:22,fontWeight:400,color:"#fff",margin:"0 0 8px"}}>Admin Access</h2>
-        <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"rgba(255,255,255,0.4)",margin:"0 0 28px",letterSpacing:"0.04em"}}>Enter your password to continue.</p>
-        <input type="password" value={pw} onChange={e=>setPw(e.target.value)} onKeyDown={e=>e.key==="Enter"&&tryLogin()} placeholder="Password" style={{width:"100%",padding:"13px 16px",border:"1px solid "+(err?"#C0392B":"rgba(255,255,255,0.15)"),outline:"none",fontSize:15,fontFamily:"Jost,Helvetica,Arial,sans-serif",boxSizing:"border-box",background:"rgba(255,255,255,0.07)",color:"#fff",marginBottom:10}} />
-        {err&&<div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:"#C0392B",marginBottom:10,letterSpacing:"0.04em"}}>Incorrect password. Try again.</div>}
-        <button onClick={tryLogin} style={{width:"100%",background:B.white,color:"#000",border:"none",padding:"13px",fontSize:12,letterSpacing:"0.16em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer"}}>ENTER</button>
-      </div>
-    </div>
-  );
-}
 
 function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWeeklyPosts }) {
   const [view, setView] = useState("home");
@@ -15128,14 +14946,20 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
   async function loadReports(){
     setReportsErr("");
     try{
-      const res=await fetch("/api/community-reports",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"list",password:ADMIN_PASSWORD})});
+      const res=await fetch("/api/community-reports",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"list"})});
       if(res.ok){ const d=await res.json(); setReportsList(d.reports||[]); }
       else { let m=""; try{ const t=await res.text(); try{const j=JSON.parse(t);m=j.error||t;}catch{m=t;} }catch{} setReportsErr(m||("server error "+res.status)); }
     }catch(e){ setReportsErr("Couldn't load reports."); }
   }
+  async function actOnMember(rp, action){
+    const words={suspend:"Suspend this member for 7 days? They can't use AI tools or post until then.",ban:"Ban this member? They won't be able to sign in again."};
+    if(!window.confirm(words[action])) return;
+    try{ const res=await fetch("/api/community-reports",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action,post_id:rp.post_id||null,comment_id:rp.comment_id||null})});
+      const d=await res.json().catch(()=>({})); window.alert(res.ok?"Done.":(d.error||"That didn't save. Please try again.")); }catch(e){ window.alert("Couldn't reach the server. Please try again."); }
+  }
   async function resolveReport(id){
     setReportsList(l=>l.filter(r=>r.id!==id));
-    try{ await fetch("/api/community-reports",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"resolve",id,password:ADMIN_PASSWORD})}); }catch(e){}
+    try{ await fetch("/api/community-reports",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"resolve",id})}); }catch(e){}
   }
   async function loadPortfolio(){
     try{ const r=await fetch(SUPABASE_URL+"/rest/v1/portfolio_items?select=*&order=created_at.desc&limit=60",{headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+SUPABASE_KEY}}); const rows=await r.json(); if(Array.isArray(rows)) setPortfolioItems(rows); }catch(e){}
@@ -15154,7 +14978,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
         else { setPfErr("Upload failed - try a smaller file, or paste a link instead."); setPfSaving(false); return; }
       }
       if(!url){ setPfErr("Upload a file or paste a link."); setPfSaving(false); return; }
-      const res=await fetch("/api/portfolio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"add",password:ADMIN_PASSWORD,category:pfForm.category,title:pfForm.title.trim(),url,kind})});
+      const res=await fetch("/api/portfolio",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"add",category:pfForm.category,title:pfForm.title.trim(),url,kind})});
       if(res.ok){ const d=await res.json(); if(d&&d.item) setPortfolioItems(l=>[d.item,...l]); setPfForm(f=>({category:f.category,title:"",url:""})); setPfData(null); }
       else { setPfErr("Couldn't save - check the server / admin password."); }
     }catch(e){ setPfErr("Something went wrong."); }
@@ -15162,15 +14986,15 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
   }
   async function deletePortfolioItem(id){
     setPortfolioItems(l=>l.filter(x=>x.id!==id));
-    try{ await fetch("/api/portfolio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete",password:ADMIN_PASSWORD,id})}); }catch(e){}
+    try{ await fetch("/api/portfolio",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"delete",id})}); }catch(e){}
   }
   async function loadSalesAdmin(){
     setSalesAdminErr("");
     try{
-      const res=await fetch("/api/sales-admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"list",password:ADMIN_PASSWORD})});
+      const res=await fetch("/api/sales-admin",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"list"})});
       if(res.ok){ const d=await res.json(); setSalesAdminDeals(d.deals||[]); }
       else { let m=""; try{ const t=await res.text(); try{const j=JSON.parse(t);m=j.error||t;}catch{m=t;} }catch{} setSalesAdminErr(m||("server error "+res.status)); }
-      try{ const r2=await fetch("/api/sales-admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"leads",password:ADMIN_PASSWORD})}); if(r2.ok){ const d2=await r2.json(); setSalesAdminLeads(d2.leads||[]); } }catch(e){}
+      try{ const r2=await fetch("/api/sales-admin",{method:"POST",headers:await adminHeaders(),body:JSON.stringify({action:"leads"})}); if(r2.ok){ const d2=await r2.json(); setSalesAdminLeads(d2.leads||[]); } }catch(e){}
     }catch(e){ setSalesAdminErr("Couldn't load sales data."); }
   }
   useEffect(()=>{ if(view==="reports") loadReports(); },[view]);
@@ -15432,7 +15256,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
             <h1 style={{fontSize:24,fontWeight:400,margin:"0 0 6px"}}>Welcome back.</h1>
             <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:"#6B6B6B",margin:"0 0 28px"}}>Your Chelgy admin dashboard.</p>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:2,background:"#E8E6E1",marginBottom:24}}>
-              {[{label:"Total Strategies",value:strategies.length},{label:"Weekly Posts",value:weeklyPosts.length},{label:"Status",value:"Live"},{label:"Membership",value:"$100/mo"}].map((stat,i)=>(
+              {[{label:"Total Strategies",value:strategies.length},{label:"Weekly Posts",value:weeklyPosts.length},{label:"Status",value:"Live"},{label:"Membership",value:"$99.99/mo"}].map((stat,i)=>(
                 <div key={i} style={{background:B.white,padding:"22px"}}>
                   <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,color:"#6B6B6B",letterSpacing:"0.14em",marginBottom:10,textTransform:"uppercase"}}>{stat.label}</div>
                   <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:28,fontWeight:400,color:B.charcoal}}>{stat.value}</div>
@@ -15558,7 +15382,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
                   <div>
                     <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:17}}>{info.name||"(no name)"}</div>
                     <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:"#6B6B6B"}}>{a.email||info.email||""}{info.location?(" · "+info.location):""}{info.phone?(" · "+info.phone):""}</div>
-                    <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:B.charcoal,fontWeight:700,letterSpacing:"0.04em",marginTop:4}}>{info.start==="now"?"Wants to start paid now ($100/mo)":"Free until first client"}</div>
+                    <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:B.charcoal,fontWeight:700,letterSpacing:"0.04em",marginTop:4}}>{info.start==="now"?"Wants to start paid now ($99.99/mo)":"Free until first client"}</div>
                   </div>
                   <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,letterSpacing:"0.1em",fontWeight:700,textTransform:"uppercase",padding:"4px 10px",color:a.marketer_status==="approved"?"#2E7D32":a.marketer_status==="denied"?"#C0392B":"#111111",border:"1px solid "+(a.marketer_status==="approved"?"#2E7D32":a.marketer_status==="denied"?"#C0392B":"#111111")}}>{a.marketer_status}</span>
                 </div>
@@ -15628,7 +15452,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
 
             <div style={{background:"#FFF8E1",border:"1px solid #E8D4B0",padding:16,marginTop:24,borderRadius:4}}>
               <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,lineHeight:1.6,color:B.mid}}>
-                <p style={{margin:"0 0 12px"}}><strong>💡 Revenue Model:</strong> Marketers work under Chelgy and pay a <strong>$100/mo membership</strong> for the toolkit. Client service fees are split <strong>50/50</strong> — the marketer keeps 50% and Chelgy earns 50% commission on each client's monthly fee.</p>
+                <p style={{margin:"0 0 12px"}}><strong>💡 Revenue Model:</strong> Marketers work under Chelgy and pay a <strong>$99.99/mo membership</strong> for the toolkit. Client service fees are split <strong>50/50</strong> — the marketer keeps 50% and Chelgy earns 50% commission on each client's monthly fee.</p>
                 <p style={{margin:"0 0 12px"}}><strong>Ad Spend:</strong> Separate from service fees. Clients pay the ad platforms directly; marketers run and manage the campaigns.</p>
                 <p style={{margin:0}}><strong>Payouts:</strong> The client pays Chelgy, and Chelgy pays each marketer their 50% share.</p>
               </div>
@@ -15639,20 +15463,21 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
         {view==="reports"&&(
           <div>
             <h2 style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:22,fontWeight:400,margin:"0 0 6px"}}>Community Reports</h2>
-            <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#6B6B6B",margin:"0 0 18px"}}>Members flag posts and replies here. Remove the content or dismiss the report — aim to act within 24 hours.</p>
+            <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#6B6B6B",margin:"0 0 18px"}}>Members flag posts, replies and AI results here. Suspend or ban the member first if needed, then delete the content or dismiss the report. Aim to act within 24 hours.</p>
             {reportsErr&&<div style={{background:"#FDECEA",border:"1px solid #C0392B",padding:"10px 14px",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#C0392B",marginBottom:14}}>{reportsErr}</div>}
             {reportsList.length===0&&!reportsErr&&<div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#6B6B6B",padding:"20px",background:"#F7F6F4",border:"1px solid #E8E6E1"}}>No open reports right now.</div>}
             <div style={{display:"flex",flexDirection:"column",gap:10}}>
               {reportsList.map(rp=>(
                 <div key={rp.id} style={{border:"1px solid #E8E6E1",padding:"14px 16px",background:B.white}}>
                   <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8,marginBottom:8}}>
-                    <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.04em"}}>{rp.post_id?"POST":"REPLY"} by {rp.target_author||"unknown"}</span>
+                    <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.04em"}}>{rp.post_id?"POST by ":rp.comment_id?"REPLY by ":""}{rp.target_author||"unknown"}</span>
                     <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:"#6B6B6B"}}>reported by {rp.reporter_name||"a member"}</span>
                   </div>
                   {rp.reason&&<div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#C0392B",marginBottom:6}}>Reason: {rp.reason}</div>}
                   {rp.snippet&&<div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#333",background:"#F7F6F4",padding:"10px 12px",marginBottom:10,lineHeight:1.5}}>{rp.snippet}</div>}
                   <div style={{display:"flex",gap:8}}>
                     <button onClick={async()=>{ const tok=await freshToken(); try{ if(rp.post_id){ await fetch("/api/admin",{method:"POST",headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})},body:JSON.stringify({action:"delete-post",id:rp.post_id})}); } else if(rp.comment_id){ await fetch("/api/admin",{method:"POST",headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})},body:JSON.stringify({action:"delete-comment",id:rp.comment_id})}); } }catch(e){} resolveReport(rp.id); }} style={{background:"#C0392B",color:"#fff",border:"none",padding:"7px 14px",fontSize:9,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",textTransform:"uppercase"}}>Delete content</button>
+                    {(rp.post_id||rp.comment_id)&&["suspend","ban"].map(a=><button key={a} onClick={()=>actOnMember(rp,a)} style={{background:B.white,color:"#C0392B",border:"1px solid #C0392B",padding:"7px 14px",fontSize:9,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",textTransform:"uppercase"}}>{a==="suspend"?"Suspend 7 days":"Ban member"}</button>)}
                     <button onClick={()=>resolveReport(rp.id)} style={{background:"none",color:"#6B6B6B",border:"1px solid #E8E6E1",padding:"7px 14px",fontSize:9,letterSpacing:"0.1em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",textTransform:"uppercase"}}>Dismiss</button>
                   </div>
                 </div>
@@ -16195,7 +16020,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
             </div>
             <div style={{background:B.white,border:"1px solid #E8E6E1",padding:"24px",marginBottom:12}}>
               <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,color:"#6B6B6B",letterSpacing:"0.14em",marginBottom:14,textTransform:"uppercase",fontWeight:700}}>App Info</div>
-              {[{label:"App Name",value:"Chelgy"},{label:"Membership Price",value:"$100/month"},{label:"Stripe Status",value:"Connected"},{label:"AI Advisor",value:"Active (Claude)"},{label:"Image AI",value:"Active (Nano Banana 2)"}].map((item,i)=>(
+              {[{label:"App Name",value:"Chelgy"},{label:"Membership Price",value:"$99.99/month"},{label:"Stripe Status",value:"Connected"},{label:"AI Advisor",value:"Active (Claude)"},{label:"Image AI",value:"Active (Nano Banana 2)"}].map((item,i)=>(
                 <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"11px 0",borderBottom:"1px solid #E8E6E1"}}>
                   <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#6B6B6B"}}>{item.label}</span>
                   <span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,fontWeight:700}}>{item.value}</span>
@@ -16212,7 +16037,7 @@ function AdminDashboard({ onExit, strategies, setStrategies, weeklyPosts, setWee
   );
 }
 
-const LEGAL_EFFECTIVE = "June 28, 2026";
+const LEGAL_EFFECTIVE = "December 30, 2026";
 const LEGAL_CONTACT = "chelgyapp@gmail.com";
 const LEGAL_ENTITY = "Chelgy LLC";
 const LEGAL_STATE = "Florida, United States";
@@ -16256,6 +16081,16 @@ As between you and Chelgy, you own the content you create with the Service, subj
 
 ## 7. Acceptable use
 You agree not to: break any law; infringe anyone's intellectual property or privacy; attempt to hack, overload, reverse-engineer, or disrupt the Service; resell or redistribute the Service without permission; use the AI tools to create harmful, hateful, fraudulent, or sexually exploitative content; or scrape or copy the Service's content for a competing product.
+
+**Safety rules for AI tools and the community.** You may not use Chelgy to create, upload, or post:
+
+- Nude or sexual content of any kind.
+- Images or video that sexualize a real person, put them in lingerie or swimwear, or remove or reduce their clothing.
+- Any sexual, suggestive, or altered image of anyone under 18.
+- Deepfakes, impersonations, or the likeness of any real person without their permission. Upload photos, video, or voices only of yourself or people who have agreed.
+- Hate, harassment, threats, graphic violence, or content that encourages self-harm.
+
+We check requests and results automatically and block what breaks these rules. You can report any post, reply, or AI result in the app. We review reports, usually within 24 hours. We have no tolerance for objectionable content or abusive users: we may remove content, pause AI tools, suspend an account, or ban it.
 
 ## 8. Our intellectual property
 The Chelgy platform, including its design, strategies, written content, branding, and software, is owned by us and protected by law. We grant you a personal, limited, non-transferable right to use the Service while your membership is active. You may not copy, republish, or resell our materials without our written permission.
@@ -16301,6 +16136,8 @@ This Privacy Policy explains what information ${LEGAL_ENTITY} ("Chelgy," "we," "
 We use your information to: provide and operate the Service; process your membership and payments; personalize your experience and the advice our AI tools give you; respond to your questions and provide support; keep the Service safe and prevent abuse; and understand how the Service is used so we can improve it.
 
 ## How AI features use your information
+**We ask first.** The first time you use an AI tool, Chelgy shows what will be shared and with whom, and sends nothing unless you allow it. What is shared: the words you type, relevant details from your business profile, and the photos, videos, or voice recordings you choose, which may include your face or voice. Depending on the tool, it goes to Google, OpenAI, Anthropic, ElevenLabs, WaveSpeed, Deepgram, or Unifically (Suno music), to create your result and to check that requests and results follow our safety rules.
+
 When you use an AI feature, the relevant prompt and necessary context (which may include details from your business profile) are sent to our AI providers to generate your result. We share only what's needed to produce the output you requested.
 
 ## Who we share information with
@@ -16308,7 +16145,7 @@ We do not sell your personal information. We share information only with service
 
 - **Stripe** — to process payments.
 - **Supabase and Vercel** — to host the app and store your data securely.
-- **AI providers** — to generate the content you request.
+- **AI providers** (Google, OpenAI, Anthropic, ElevenLabs, WaveSpeed, Deepgram, and Unifically) — to generate the content you request and run safety checks.
 - **Google Analytics and Mixpanel** — to understand usage.
 
 We may also disclose information if required by law, or to protect the rights, safety, and security of Chelgy and its users.
@@ -23544,7 +23381,6 @@ export default function ChelgyApp() {
     return ()=>{ try{document.head.removeChild(s);}catch(e){} };
   },[dark]);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [adminAuthed, setAdminAuthed] = useState(false);
   const [adminPanelOpen, setAdminPanelOpen] = useState(true);
   const [logoTaps, setLogoTaps] = useState(0);
   const tapTimer = useRef(null);
@@ -24182,11 +24018,17 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
     }catch(e){}
   }
   async function reportContent(opts){
-    const o=opts||{}; const reason=(window.prompt("Report this content \u2014 tell us what's wrong (optional):")||"").trim();
+    const o=opts||{};
+    await openReport({kind:o.commentId!==undefined?"reply":"post",postId:o.postId||null,commentId:o.commentId||null,author:o.author||"",snippet:(o.snippet||"").slice(0,300)}, freshToken);
+  }
+  // Posts and replies go through the server, which checks them before anyone can see them.
+  async function sendToCommunity(payload){
     try{ const tok=await freshToken();
-      await fetch(SUPABASE_URL+"/rest/v1/forum_reports",{method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+(tok||SUPABASE_KEY),"Content-Type":"application/json"},body:JSON.stringify({reporter_id:(user&&user.id)||null,reporter_name:myName||"Member",post_id:o.postId||null,comment_id:o.commentId||null,target_author:o.author||"",reason:reason,snippet:(o.snippet||"").slice(0,300)})});
-    }catch(e){}
-    pushNotif("Thanks \u2014 this has been reported to our team and will be reviewed.");
+      const r=await fetch("/api/community",{method:"POST",headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})},body:JSON.stringify(payload)});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.ok){ window.alert(d.error||"That didn't go through. Please try again."); return null; }
+      return d;
+    }catch(e){ window.alert("That didn't go through. Check your connection and try again."); return null; }
   }
   async function blockAuthor(name){
     if(!name) return; if(!window.confirm("Block "+name+"? You won't see their posts or replies anymore.")) return;
@@ -24817,8 +24659,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
     // their card in the Stripe portal instead of creating a second subscription.
     if (pastDue) { try { await openBillingPortal(); return; } catch(e){} }
     // Proper server-created subscription checkout — stamps the member's id so the
-    // webhook auto-activates them. Falls back to the hosted payment link if the API
-    // or price env var isn't configured yet, so upgrading never dead-ends.
+    // webhook auto-activates them.
     let email = (user && user.email) || signupData.email || "";
     if (!email) { try { email = localStorage.getItem("chelgy_email") || ""; } catch {} }
     try { if(email) localStorage.setItem("chelgy_email", email); localStorage.setItem("chelgy_name", (user && user.name) || signupData.name || (myName!=="You"?myName:"") || ""); } catch {}
@@ -24828,8 +24669,8 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
         const res = await fetch("/api/create-membership-checkout", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ access_token: tok }) });
         const d = await res.json().catch(()=>null);
         if (d && d.url) { window.location.href = d.url; return; }
-      } catch (e) { /* fall through to payment link */ }
-      window.location.href = STRIPE_PAYMENT_LINK + (email?("?prefilled_email="+encodeURIComponent(email)):"");
+      } catch (e) {}
+      pushNotif("Checkout couldn't open just now. Please try again in a minute.");
       return;
     }
     setPage("signup"); // not logged in yet → sign up first, then subscribe
@@ -25187,7 +25028,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
     const priceLine = MARKETER_PRICING.filter(t=>!t.projectPrice).map(t=>{ const nm=(t.name||"").split(" / ")[0]; return nm+": $"+t.monthToMonth.toLocaleString()+"/mo"; }).join("; ") + ". One-time project services: Business Launch $1,500, Brand Foundation $3,000, Business Growth Accelerator $5,000, Business Transformation $7,000, Chelgy Signature Business Build $25,000.";
     const structureNote = indie
       ? " HOW THIS MARKETER OPERATES (use this whenever advising on pricing, what to charge, or income): This person runs their OWN independent marketing business with NO ties to any agency. They set their own prices and keep 100% of everything they charge their clients. When advising on pricing, help them set confident rates based on the value they deliver, their market, and their income goal — do NOT reference any agency, membership, revenue split, or fixed package prices. Ad spend is always separate (clients pay Facebook or Google directly), and they can add their own management fee on top."
-      : " HOW CHELGY WORKS (use this whenever advising on pricing, what to charge, or income potential — never invent different numbers): The marketer pays a $100/month Chelgy membership and works UNDER the Chelgy agency. The CLIENT pays Chelgy for the package, and Chelgy pays the marketer their 50% share — a 50/50 split of the service fee. Ad spend is always separate: clients pay Facebook or Google directly, and the marketer can add a management fee on top. Current Chelgy packages and rates: "+priceLine+". The marketer keeps 50% of these fees, so quote clients these package prices and remember your own take-home is half.";
+      : " HOW CHELGY WORKS (use this whenever advising on pricing, what to charge, or income potential — never invent different numbers): The marketer pays a $99.99/month Chelgy membership and works UNDER the Chelgy agency. The CLIENT pays Chelgy for the package, and Chelgy pays the marketer their 50% share — a 50/50 split of the service fee. Ad spend is always separate: clients pay Facebook or Google directly, and the marketer can add a management fee on top. Current Chelgy packages and rates: "+priceLine+". The marketer keeps 50% of these fees, so quote clients these package prices and remember your own take-home is half.";
     const ctx = "You are the AI Marketing Coach — a warm, encouraging, and genuinely supportive mentor for "+(indie?"an independent marketer who runs their own marketing business":"an independent contractor marketer working under the Chelgy agency")+". They land their own clients and run the marketing using Chelgy's tools (content writer, image creator, video studio, ad builder, business audit, voiceover). Some context — business types they're interested in (just a starting point, NOT a limit): "+(g.niches||"open to any business")+"; where they're based (only relevant for optional in-person outreach): "+(g.location||"flexible")+"; income goal: "+(g.income||"n/a")+"; experience: "+(g.experience||"beginner")+". IMPORTANT: This marketer is NOT limited to any niche or city — they can market for ANY business, ANY industry, ANYWHERE in the world, since most of the work is online. Their city is only a bonus for optional in-person outreach. Always encourage them to reach out to any business anywhere they think could use marketing help; the fewer limits, the more income. Coach them with warmth and encouragement while still pushing them to be ambitious and land as many clients as they can — never cap their potential. Keep replies tight, friendly, and actionable. When it comes to outreach, do NOT prescribe a rigid number of contacts per day; instead encourage as much genuine, personalized outreach as they can do safely — warn them to vary their messages and avoid spammy copy-paste blasts so their accounts don't get flagged or banned, and gently set the expectation that most people won't respond (that's normal — it's a numbers game, and consistency wins). IMPORTANT: if they tell you they just signed or landed a new client (e.g. 'I just signed a dentist'), celebrate it warmly, then immediately give a concrete 30-day launch plan for that client — channels, content calendar, quick wins, and which Chelgy tools to use for each step." + structureNote;
     const convo = msgs.map(m=>(m.role==="user"?"Marketer: ":"Coach: ")+m.content).join("\n\n");
     let reply = "";
@@ -25442,8 +25283,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
   // ── ADMIN (placed here so it runs only after all hooks are declared) ─────────
   if (customDomain && !domainMiss) return <PublicSite domain={customDomain} onNotFound={()=>setDomainMiss(true)} />;
   if (publicSlug) return <PublicSite slug={publicSlug} />;
-  if (isAdmin && adminPanelOpen && !adminAuthed) return <AdminLogin onLogin={()=>setAdminAuthed(true)} />;
-  if (isAdmin && adminPanelOpen && adminAuthed) return <AdminDashboard onExit={()=>setAdminPanelOpen(false)} strategies={appStrategies} setStrategies={setAppStrategies} weeklyPosts={appWeeklyPosts} setWeeklyPosts={setAppWeeklyPosts} />;
+  if (isAdmin && adminPanelOpen) return <AdminDashboard onExit={()=>setAdminPanelOpen(false)} strategies={appStrategies} setStrategies={setAppStrategies} weeklyPosts={appWeeklyPosts} setWeeklyPosts={setAppWeeklyPosts} />;
 
   // ── ONBOARDING ──────────────────────────────────────────────────────────────
   if (!isTeamSpace && !isSalesSpace && page==="onboarding") return <ChelgyOnboarding baseUrl={SUPABASE_URL + "/storage/v1/object/public/sites/onboarding"} logoUrl={LOGO_B64} media={onbMedia} ctaLabel="Get started" onDone={()=>{ markTourSeen(); setPage("signup"); }} />;
@@ -26498,7 +26338,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
       <div style={{paddingTop:40,textAlign:"center"}}>
         <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,color:B.gold,letterSpacing:"0.18em",marginBottom:14,textTransform:"uppercase",fontWeight:700}}>Welcome, Chelgy Marketer</div>
         <h1 style={{color:"#fff",fontSize:28,fontWeight:400,margin:"0 0 12px"}}>Ready to start?</h1>
-        <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.6)",fontSize:15,lineHeight:1.7,margin:"0 auto 28px",maxWidth:400}}>You're approved to become a Chelgy Marketer. Start your $100/mo membership to access your workspace, tools, and everything you need to land clients.</p>
+        <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.6)",fontSize:15,lineHeight:1.7,margin:"0 auto 28px",maxWidth:400}}>You're approved to become a Chelgy Marketer. Start your $99.99/mo membership to access your workspace, tools, and everything you need to land clients.</p>
         <button onClick={startMarketerMembership} disabled={mkPayLoading} style={{background:B.gold,color:B.inkText,border:"none",padding:"13px 24px",fontSize:12,letterSpacing:"0.12em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:mkPayLoading?"default":"pointer",textTransform:"uppercase",marginBottom:14}}>{mkPayLoading?"Starting…":"Start Membership Now"}</button>
         {teamErr&&<p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"#FCA5A5",fontSize:14,margin:"0 0 12px"}}>{teamErr}</p>}
         <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.4)",fontSize:12,lineHeight:1.6,margin:"0"}}>Full workspace access • All marketing tools • AI coach & deliverables • Client CRM</p>
@@ -26531,7 +26371,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
         <h1 style={{fontSize:28,fontWeight:400,margin:"0 0 8px",color:B.charcoal}}>Apply to become a Chelgy Marketer</h1>
         <p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",color:B.mid,fontSize:15,lineHeight:1.65,margin:"0 0 24px"}}>Tell us a little about you. As an independent contractor you'll land your own clients, use Chelgy's tools and teachings to do their marketing, and earn commission. Choose how you'd like to start below.</p>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:22}}>
-          {[["now","Start now — $100/mo","Begin your membership today so you can use every tool to build sample work and a portfolio that wins clients."],["later","Free for now","Join free and start your $100/mo membership only once you've landed your first client."]].map(([val,title,desc])=>(
+          {[["now","Start now — $99.99/mo","Begin your membership today so you can use every tool to build sample work and a portfolio that wins clients."],["later","Free for now","Join free and start your $99.99/mo membership only once you've landed your first client."]].map(([val,title,desc])=>(
             <button key={val} onClick={()=>setApplyForm(f=>({...f,start:val}))} style={{textAlign:"left",background:applyForm.start===val?B.inkBlock:B.white,border:"1px solid "+(applyForm.start===val?B.charcoal:B.stone),padding:"14px 15px",cursor:"pointer"}}>
               <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,fontWeight:700,letterSpacing:"0.02em",color:applyForm.start===val?B.inkText:B.charcoal,marginBottom:5}}>{title}</div>
               <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,lineHeight:1.5,color:applyForm.start===val?"rgba(255,255,255,0.7)":B.mid}}>{desc}</div>
@@ -26703,7 +26543,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
               <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,letterSpacing:"0.16em",color:"rgba(255,255,255,0.55)",marginBottom:8,fontWeight:700,textTransform:"uppercase"}}>Full Membership</div>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
                 <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:22,color:"#fff"}}>Everything unlocked</div>
-                <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:18,color:"rgba(255,255,255,0.7)"}}>$100<span style={{fontSize:12,color:"rgba(255,255,255,0.4)"}}>/mo</span></div>
+                <div style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:18,color:"rgba(255,255,255,0.7)"}}>$99.99<span style={{fontSize:12,color:"rgba(255,255,255,0.4)"}}>/mo</span></div>
               </div>
               {["40+ marketing strategies","17 AI tools — content, images, video","Chelgy AI Advisor","Full community access","The Chelgy Edit"].map((f,i)=>(
                 <div key={i} style={{display:"flex",gap:10,padding:"3px 0",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:"rgba(255,255,255,0.5)",letterSpacing:"0.01em"}}>
@@ -26715,7 +26555,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
             {stripeError&&<div style={{background:"rgba(255,0,0,0.1)",border:"1px solid rgba(255,0,0,0.3)",padding:"10px 14px",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:"#ff6b6b",marginBottom:12}}>{stripeError}</div>}
 
             <button onClick={handleStripeCheckout} disabled={processing} style={{width:"100%",background:B.white,color:"#000",border:"none",padding:"14px",fontSize:12,letterSpacing:"0.16em",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontWeight:700,cursor:"pointer",marginBottom:10}}>
-              {processing?(IS_NATIVE?"ONE MOMENT...":"REDIRECTING..."):appliedDiscount?"START FOR "+(appliedDiscount.price===0?"FREE":"$"+appliedDiscount.price)+" — FIRST MONTH":"SUBSCRIBE — $100/MONTH"}
+              {processing?(IS_NATIVE?"ONE MOMENT...":"REDIRECTING..."):appliedDiscount?"START FOR "+(appliedDiscount.price===0?"FREE":"$"+appliedDiscount.price)+" — FIRST MONTH":"SUBSCRIBE — $99.99/MONTH"}
             </button>
             {!IS_NATIVE&&<p style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,color:"rgba(255,255,255,0.25)",textAlign:"center",marginTop:8,letterSpacing:"0.04em"}}>Secured by Stripe · Cancel anytime</p>}
             {IS_NATIVE&&<button onClick={restoreApple} style={{width:"100%",background:"none",border:"none",padding:"8px",fontSize:12,fontFamily:"Jost,Helvetica,Arial,sans-serif",color:"rgba(255,255,255,0.6)",cursor:"pointer",textDecoration:"underline"}}>Restore purchases</button>}
@@ -27725,7 +27565,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
                     <select value={newPost.cat} onChange={e=>setNewPost(p=>({...p,cat:e.target.value}))} style={{padding:"7px 11px",border:"1px solid "+B.stone,outline:"none",fontSize:12,fontFamily:"Jost,Helvetica,Arial,sans-serif",background:B.white,cursor:"pointer"}}>
                       {["wins","questions","working","ai","memes","intros","life"].map(c=><option key={c} value={c}>{c}</option>)}
                     </select>
-                    <Btn dark small onClick={async ()=>{if(!newPost.title.trim()||!newPost.body.trim())return;const tok=await freshToken();if(tok&&user&&user.id){try{const res=await fetch(SUPABASE_URL+"/rest/v1/forum_posts",{method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify({user_id:user.id,author_name:myName||"Member",category:newPost.cat,title:newPost.title,body:newPost.body,audience:(isTeamSpace&&marketerStatus==="approved")?"marketer":"consumer"})});const rows=await res.json();const row=Array.isArray(rows)?rows[0]:rows;if(row&&row.id){setForumPosts(ps=>[{id:"db-"+row.id,dbId:row.id,real:true,cat:row.category,author:row.author_name,avatar:(row.author_name||"M")[0],time:"Just now",pinned:false,title:row.title,body:row.body,upvotes:0,replies:[]},...ps]);}}catch(e){}}setNewPost({title:"",body:"",cat:"questions"});setShowNewPost(false);track("forum_post_created");}}>POST</Btn>
+                    <Btn dark small onClick={async ()=>{if(!newPost.title.trim()||!newPost.body.trim())return;const d=await sendToCommunity({action:"post",title:newPost.title,body:newPost.body,category:newPost.cat,author:myName||"Member",audience:(isTeamSpace&&marketerStatus==="approved")?"marketer":"consumer"});if(!d)return;const row=d.post;if(row&&row.id){setForumPosts(ps=>[{id:"db-"+row.id,dbId:row.id,real:true,cat:row.category,author:row.author_name,avatar:(row.author_name||"M")[0],time:"Just now",pinned:false,title:row.title,body:row.body,upvotes:0,replies:[]},...ps]);}setNewPost({title:"",body:"",cat:"questions"});setShowNewPost(false);track("forum_post_created");}}>POST</Btn>
                     <button onClick={()=>setShowNewPost(false)} style={{background:"none",border:"none",cursor:"pointer",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,color:B.mid}}>Cancel</button>
                   </div>
                 </div>
@@ -27803,7 +27643,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
                   <div>
                     <input value={forumReplyName} onChange={e=>setForumReplyName(e.target.value)} placeholder="Your name" style={{width:"100%",padding:"9px 12px",border:"1px solid "+B.stone,outline:"none",fontSize:14,fontFamily:"Jost,Helvetica,Arial,sans-serif",marginBottom:7,boxSizing:"border-box",background:B.white}} />
                     <textarea value={forumReply} onChange={e=>setForumReply(e.target.value)} placeholder="Write a reply..." rows={3} style={{width:"100%",padding:"9px 12px",border:"1px solid "+B.stone,outline:"none",fontSize:14,fontFamily:"Jost,Helvetica,Arial,sans-serif",resize:"vertical",marginBottom:10,boxSizing:"border-box",background:B.white}} />
-                    <Btn dark small onClick={async ()=>{if(!forumReply.trim())return;if(muted){pushNotif("You've been muted by an admin, so you can't post or comment right now.");return;}const name=(forumReplyName.trim()||myName||"Member");if(selectedForumPost.real){const tok=await freshToken();if(tok){try{await fetch(SUPABASE_URL+"/rest/v1/rpc/add_comment",{method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json"},body:JSON.stringify({p_post:selectedForumPost.dbId,p_body:forumReply})});}catch(e){}}}const nr=[...selectedForumPost.replies,{author:name,text:forumReply,time:"Just now"}];setSelectedForumPost(p=>({...p,replies:nr}));setForumPosts(ps=>ps.map(p=>p.id===selectedForumPost.id?{...p,replies:nr}:p));setForumReply("");setForumReplyName("");}}>POST REPLY</Btn>
+                    <Btn dark small onClick={async ()=>{if(!forumReply.trim())return;if(muted){pushNotif("You've been muted by an admin, so you can't post or comment right now.");return;}const name=(forumReplyName.trim()||myName||"Member");if(selectedForumPost.real){const d=await sendToCommunity({action:"reply",postId:selectedForumPost.dbId,body:forumReply});if(!d)return;}const nr=[...selectedForumPost.replies,{author:name,text:forumReply,time:"Just now"}];setSelectedForumPost(p=>({...p,replies:nr}));setForumPosts(ps=>ps.map(p=>p.id===selectedForumPost.id?{...p,replies:nr}:p));setForumReply("");setForumReplyName("");}}>POST REPLY</Btn>
                   </div>
                 )}
               </div>
@@ -27997,7 +27837,7 @@ Respond directly to them in 3 to 5 warm sentences: briefly celebrate the win if 
                   <div style={{border:"1px solid "+B.stone,background:B.offwhite,padding:"16px 18px",marginBottom:26}}>
                     <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:9,color:B.mid,letterSpacing:"0.14em",textTransform:"uppercase",fontWeight:700,marginBottom:14}}>Your Membership</div>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid}}>Plan</span><span style={{fontFamily:"Outfit,Helvetica Neue,Helvetica,Arial,sans-serif",fontSize:15,color:B.charcoal}}>Chelgy Membership</span></div>
-                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid}}>Price</span><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.charcoal,fontWeight:700}}>$100 / month</span></div>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid}}>Price</span><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:15,color:B.charcoal,fontWeight:700}}>$99.99 / month</span></div>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:16}}><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:14,color:B.mid}}>Status</span><span style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:12,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:isTrial?B.mid:"#2E7D32"}}>{isTrial?"Free · Explore":"Active"}</span></div>
                     <button onClick={openBillingPortal} disabled={portalLoading} style={{width:"100%",background:B.inkBlock,color:"#fff",border:"none",padding:"11px",fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10,letterSpacing:"0.12em",fontWeight:700,cursor:portalLoading?"default":"pointer",textTransform:"uppercase"}}>{portalLoading?"Opening…":"Manage subscription"}</button>
                     <div style={{fontFamily:"Jost,Helvetica,Arial,sans-serif",fontSize:10.5,color:B.mid,lineHeight:1.6,marginTop:10}}>See your next renewal date, update your payment method, download invoices, or cancel — all in Stripe's secure portal.</div>
